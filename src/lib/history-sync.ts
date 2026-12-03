@@ -7,6 +7,7 @@ interface SyncResponse { enabled: boolean; revision: number; rows: SyncRow[] | n
 let active = false;
 let epoch = 0;
 let inFlight: Promise<void> | null = null;
+let requested = false;
 let lastPoll = 0;
 let disabled = false;
 
@@ -55,8 +56,8 @@ async function runSync(session: number, force: boolean) {
   for (let page = 0; page < 5; page++) {
     if (!active || session !== epoch) return;
     const queued = (await db.historySyncQueue.toArray()).sort((a, b) => a.updatedAt - b.updatedAt);
-    if (!queued.length && !force && Date.now() - lastPoll < 60_000) return;
     const operations = queued.filter(op => parseOperation(op) !== null).slice(0, 20);
+    if (!operations.length && !force && Date.now() - lastPoll < 60_000) return;
     const cursor = (await db.historySyncMeta.get('cloud'))?.revision ?? 0;
     const body = JSON.stringify({ cursor, operations });
     const res = await fetch('/api/history', {
@@ -78,9 +79,21 @@ async function runSync(session: number, force: boolean) {
 /** 单标签页合并并发同步请求，断网/服务端失败时保留持久化队列。 */
 export function syncHistory(force = true): Promise<void> {
   if (!active || disabled) return Promise.resolve();
-  if (inFlight) return inFlight;
-  inFlight = runSync(epoch, force).catch(() => {}).finally(() => { inFlight = null; });
-  return inFlight;
+  if (inFlight) {
+    if (force) requested = true;
+    return inFlight;
+  }
+  const session = epoch;
+  const task = runSync(session, force).catch(() => {}).finally(() => {
+    if (inFlight !== task) return;
+    inFlight = null;
+    if (requested && active && session === epoch) {
+      requested = false;
+      void syncHistory();
+    }
+  });
+  inFlight = task;
+  return task;
 }
 
 /** 仅在现有 Cookie 鉴权通过后启动。 */
@@ -98,6 +111,8 @@ export function startHistorySync(): () => void {
   return () => {
     active = false;
     epoch++;
+    inFlight = null;
+    requested = false;
     window.clearInterval(timer);
     window.removeEventListener('online', refresh);
     window.removeEventListener('focus', refresh);

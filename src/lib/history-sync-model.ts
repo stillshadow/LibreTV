@@ -21,7 +21,7 @@ export interface SyncRow {
 export const queueId = (kind: SyncKind, key: string) => kind + ':' + key;
 
 export function makeOperation(kind: SyncKind, key: string, value: SyncOperation['value'], updatedAt = Date.now(), legacy = false): SyncOperation {
-  return { id: queueId(kind, key), kind, key, value, updatedAt, legacy, opId: crypto.randomUUID() };
+  return { id: queueId(kind, key), kind, key, value, updatedAt, legacy, opId: Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('') };
 }
 
 /** 清空是全局删除水位；同一时间戳下删除优先。 */
@@ -49,7 +49,7 @@ export function parseOperation(input: unknown): SyncOperation | null {
   if (kind === 'history') {
     const { id, sourceKey, sourceUrl, vodId, title, pic, episodeIndex, totalEpisodes, playbackPosition, duration, timestamp } = value;
     if (id !== key || !str(sourceKey, 1024) || !str(vodId, 3072) || key !== sourceKey + '_' + vodId ||
-        !str(title, 2048) || !optional(sourceUrl, 4096) || !optional(pic, 8192) ||
+        !(typeof title === 'string' && title.length <= 2048) || !optional(sourceUrl, 4096) || !optional(pic, 8192) ||
         !int(episodeIndex) || !int(totalEpisodes) || !num(playbackPosition) || !num(duration) || !int(timestamp)) return null;
     return { ...common, value: { id: key, sourceKey, sourceUrl: sourceUrl as string | undefined, vodId, title, pic: pic as string | undefined, episodeIndex, totalEpisodes, playbackPosition, duration, timestamp } };
   }

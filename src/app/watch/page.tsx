@@ -161,7 +161,7 @@ function WatchContent() {
     const urlPos = parseInt(searchParams.get('position') || '0', 10) || 0;
     if (urlPos > 0) return urlPos;
     if (!vodId) return 0;
-    await syncHistory();
+    await Promise.race([syncHistory(), new Promise<void>(resolve => setTimeout(resolve, 4500))]);
     const entry = await db.progress.get(progressKeyOf(sourceKey, vodId, currentIndex));
     return entry?.position ?? 0;
   }, [searchParams, sourceKey, vodId, currentIndex]);
@@ -171,7 +171,7 @@ function WatchContent() {
     if (!verified || !sourceKey || !currentUrl) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
-      await syncHistory();
+      await Promise.race([syncHistory(), new Promise<void>(resolve => setTimeout(resolve, 4500))]);
       if (cancelled) return;
       upsertHistory({
         sourceKey,
