@@ -666,7 +666,7 @@ export function PlayerShell({
     });
     art.on('video:timeupdate', () => {
       const now = Date.now();
-      if (now - lastSave > 5000) {
+      if (restoredRef.current && !endedRef.current && now - lastSave > 5000) {
         lastSave = now;
         propsRef.current.onTimeUpdate?.(art.currentTime, art.duration);
       }
@@ -740,7 +740,7 @@ export function PlayerShell({
     });
     art.on('video:pause', () => {
       // 跳过片尾会主动 pause：此时已按「看完」处理，不能再把片尾位置写回进度
-      if (!endedRef.current) propsRef.current.onPause?.(art.currentTime, art.duration);
+      if (restoredRef.current && !endedRef.current) propsRef.current.onPause?.(art.currentTime, art.duration);
       // 暂停 = 预取黄金窗口：解除限速并无限铺满整集（用户主动行为，带宽占用可接受）
       // waiting 触发的限速在此解除，否则黄金窗口会被 500ms 轮询冻结
       getVideoPrefetcher().setThrottled(false);
@@ -899,7 +899,7 @@ export function PlayerShell({
 
     // 卸载与页面隐藏时保存进度
     const saveOnHide = () => {
-      if (document.visibilityState === 'hidden' && !endedRef.current) {
+      if (document.visibilityState === 'hidden' && restoredRef.current && !endedRef.current) {
         propsRef.current.onPause?.(art.currentTime, art.duration);
       }
     };
@@ -908,7 +908,7 @@ export function PlayerShell({
     return () => {
       // 卸载前刷一次最终进度，避免丢失最后几秒。
       // 已自然播完的集数不回写，避免覆盖 onEnded 里清除的「已看完」记录
-      if (!endedRef.current) {
+      if (restoredRef.current && !endedRef.current) {
         try {
           propsRef.current.onPause?.(art.currentTime, art.duration);
         } catch { /* 忽略 */ }

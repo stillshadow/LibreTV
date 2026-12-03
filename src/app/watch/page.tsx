@@ -35,6 +35,7 @@ import {
   db,
 } from '@/lib/db';
 import { cn } from '@/lib/utils';
+import { syncHistory } from '@/lib/history-sync';
 
 /**
  * 播放页（唯一入口，替代旧版 watch.html → player.html 跳转链）。
@@ -160,6 +161,7 @@ function WatchContent() {
     const urlPos = parseInt(searchParams.get('position') || '0', 10) || 0;
     if (urlPos > 0) return urlPos;
     if (!vodId) return 0;
+    await syncHistory();
     const entry = await db.progress.get(progressKeyOf(sourceKey, vodId, currentIndex));
     return entry?.position ?? 0;
   }, [searchParams, sourceKey, vodId, currentIndex]);
@@ -167,7 +169,10 @@ function WatchContent() {
   // 写入观看历史（进入页面即记录，进度后续增量更新）
   useEffect(() => {
     if (!verified || !sourceKey || !currentUrl) return;
-    const timer = setTimeout(() => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      await syncHistory();
+      if (cancelled) return;
       upsertHistory({
         sourceKey,
         sourceUrl: source?.url,
@@ -181,7 +186,7 @@ function WatchContent() {
         timestamp: Date.now(),
       }).catch(() => {});
     }, 2000);
-    return () => clearTimeout(timer);
+    return () => { cancelled = true; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [verified, sourceKey, vodId, currentIndex, videoTitle, currentUrl]);
 
@@ -190,11 +195,19 @@ function WatchContent() {
     (position: number, duration: number) => {
       if (vodId) {
         saveProgress(sourceKey, vodId, currentIndex, position, duration).catch(() => {});
-        updateHistoryProgress(sourceKey, vodId || currentUrl, position, duration).catch(() => {});
+        updateHistoryProgress(sourceKey, vodId || currentUrl, position, duration, currentIndex).catch(() => {});
       }
     },
     [sourceKey, vodId, currentIndex, currentUrl]
   );
+
+  const handlePause = useCallback((position: number, duration: number) => {
+    if (!vodId) return;
+    void Promise.all([
+      saveProgress(sourceKey, vodId, currentIndex, position, duration),
+      updateHistoryProgress(sourceKey, vodId, position, duration, currentIndex),
+    ]).then(() => syncHistory()).catch(() => {});
+  }, [sourceKey, vodId, currentIndex]);
 
   // 自动连播的 800ms 延迟切集要在卸载时取消，避免离开页面后跳转
   const autoNextTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -203,7 +216,7 @@ function WatchContent() {
   }, []);
 
   const handleEnded = useCallback(() => {
-    if (vodId) clearProgress(sourceKey, vodId, currentIndex).catch(() => {});
+    if (vodId) void clearProgress(sourceKey, vodId, currentIndex).then(() => syncHistory()).catch(() => {});
     if (store.autoplayNext && currentIndex < episodes.length - 1) {
       autoNextTimer.current = setTimeout(() => goEpisode(currentIndex + 1), 800);
     }
@@ -317,6 +330,7 @@ function WatchContent() {
             <div ref={playerFrameRef} className="aspect-video bg-black rounded-lg overflow-hidden">
               {currentUrl ? (
                 <PlayerShell
+                  key={JSON.stringify([sourceKey, vodId, currentIndex, currentUrl])}
                   url={currentUrl}
                   title={videoTitle}
                   adFilter={store.adFilter}
@@ -332,7 +346,7 @@ function WatchContent() {
                   nextEpisodeKey={currentIndex + 1 < episodes.length ? `${sourceKey}:${vodId}:${currentIndex + 1}` : undefined}
                   getRestorePosition={getRestorePosition}
                   onTimeUpdate={handleProgress}
-                  onPause={handleProgress}
+                  onPause={handlePause}
                   onEnded={handleEnded}
                   hasPrevEpisode={currentIndex > 0}
                   hasNextEpisode={episodes.length > 0 && currentIndex < episodes.length - 1}

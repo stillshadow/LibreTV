@@ -3,6 +3,7 @@ import type { SourceConfig } from './types';
 // 仅类型引入：store.ts 运行时会引用本模块，反向只取类型不会形成运行时循环
 import type { LiveProbeEntry } from './store';
 import { PERSIST_KEY, flushPendingPersist } from './persist-storage';
+import { makeOperation, type SyncOperation } from './history-sync-model';
 
 /**
  * IndexedDB 持久化（替代旧版 localStorage 数据库）：
@@ -72,6 +73,8 @@ export interface DownloadTaskEntry {
 
 export const db = new Dexie('libretv') as Dexie & {
   history: EntityTable<HistoryEntry, 'id'>;
+  historySyncQueue: EntityTable<SyncOperation, 'id'>;
+  historySyncMeta: EntityTable<{ id: string; revision: number }, 'id'>;
   progress: EntityTable<ProgressEntry, 'key'>;
   searchHistory: EntityTable<SearchHistoryEntry, 'text'>;
   liveProbe: EntityTable<LiveProbeEntry & { url: string }, 'url'>;
@@ -96,53 +99,75 @@ db.version(3).stores({
   downloads: 'id, createdAt',
 });
 
+// v4：升级时将旧设备历史和逐集进度放入持久化同步队列。
+db.version(4).stores({
+  historySyncQueue: 'id',
+  historySyncMeta: 'id',
+}).upgrade(async tx => {
+  const history = await tx.table('history').toArray() as HistoryEntry[];
+  const progress = await tx.table('progress').toArray() as ProgressEntry[];
+  await tx.table('historySyncQueue').bulkPut([
+    ...history.map(row => makeOperation('history', row.id, row, row.timestamp || 1, true)),
+    ...progress.map(row => makeOperation('progress', row.key, row, row.updatedAt || 1, true)),
+  ]);
+});
+
 export const MAX_HISTORY = 100;
 export const MAX_SEARCH_HISTORY = 10;
 
 export async function upsertHistory(entry: Omit<HistoryEntry, 'id'>): Promise<void> {
-  const id = `${entry.sourceKey}_${entry.vodId}`;
-  const existing = await db.history.get(id);
-  const merged: HistoryEntry = {
-    ...existing,
-    ...entry,
-    id,
-    playbackPosition: entry.playbackPosition > 10 ? entry.playbackPosition : existing?.playbackPosition ?? 0,
-    duration: entry.duration || existing?.duration || 0,
-    timestamp: Date.now(),
-  };
-  await db.history.put(merged);
-  // 淘汰最旧记录
-  const count = await db.history.count();
-  if (count > MAX_HISTORY) {
-    const oldest = await db.history.orderBy('timestamp').limit(count - MAX_HISTORY).toArray();
-    await db.history.bulkDelete(oldest.map((o) => o.id));
-  }
+  await db.transaction('rw', db.history, db.historySyncQueue, async () => {
+    const id = `${entry.sourceKey}_${entry.vodId}`;
+    const existing = await db.history.get(id);
+    const sameEpisode = existing?.episodeIndex === entry.episodeIndex;
+    const merged: HistoryEntry = {
+      ...existing,
+      ...entry,
+      id,
+      playbackPosition: entry.playbackPosition > 10 ? entry.playbackPosition : (sameEpisode ? existing?.playbackPosition ?? 0 : 0),
+      duration: entry.duration || (sameEpisode ? existing?.duration ?? 0 : 0),
+      timestamp: Date.now(),
+    };
+    await db.history.put(merged);
+    await db.historySyncQueue.put(makeOperation('history', id, merged, merged.timestamp));
+    const count = await db.history.count();
+    if (count > MAX_HISTORY) {
+      const oldest = await db.history.orderBy('timestamp').limit(count - MAX_HISTORY).toArray();
+      await db.history.bulkDelete(oldest.map(o => o.id));
+    }
+  });
 }
 
 export async function updateHistoryProgress(
-  sourceKey: string,
-  vodId: string,
-  position: number,
-  duration: number
+  sourceKey: string, vodId: string, position: number, duration: number, episodeIndex?: number
 ): Promise<void> {
-  const id = `${sourceKey}_${vodId}`;
-  const existing = await db.history.get(id);
-  if (!existing) return;
-  if (Math.abs(existing.playbackPosition - position) < 2 && Math.abs(existing.duration - duration) < 2) return;
-  await db.history.update(id, {
-    playbackPosition: position,
-    duration,
-    timestamp: Date.now(),
+  if (!Number.isFinite(position) || !Number.isFinite(duration) || position < 0 || duration <= 0) return;
+  await db.transaction('rw', db.history, db.historySyncQueue, async () => {
+    const id = `${sourceKey}_${vodId}`;
+    const existing = await db.history.get(id);
+    if (!existing || (episodeIndex !== undefined && existing.episodeIndex !== episodeIndex)) return;
+    if (Math.abs(existing.playbackPosition - position) < 2 && Math.abs(existing.duration - duration) < 2) return;
+    const row = { ...existing, playbackPosition: position, duration, timestamp: Date.now() };
+    await db.history.put(row);
+    await db.historySyncQueue.put(makeOperation('history', id, row, row.timestamp));
   });
 }
 
 export async function removeHistory(sourceKey: string, vodId: string): Promise<void> {
-  await db.history.delete(`${sourceKey}_${vodId}`);
+  await db.transaction('rw', db.history, db.historySyncQueue, async () => {
+    const id = `${sourceKey}_${vodId}`;
+    await db.history.delete(id);
+    await db.historySyncQueue.put(makeOperation('history', id, null));
+  });
 }
 
 export async function clearAllHistory(): Promise<void> {
-  // 一并清进度表：否则从历史重新打开时可能取到已清空的旧进度
-  await Promise.all([db.history.clear(), db.progress.clear()]);
+  await db.transaction('rw', db.history, db.progress, db.historySyncQueue, async () => {
+    await db.history.clear();
+    await db.progress.clear();
+    await db.historySyncQueue.clear();
+    await db.historySyncQueue.put(makeOperation('clear', '*', null));
+  });
 }
 
 export function progressKeyOf(sourceKey: string, vodId: string, episodeIndex: number): string {
@@ -150,17 +175,21 @@ export function progressKeyOf(sourceKey: string, vodId: string, episodeIndex: nu
 }
 
 export async function saveProgress(sourceKey: string, vodId: string, episodeIndex: number, position: number, duration: number): Promise<void> {
-  if (!duration || position < 1) return;
-  await db.progress.put({
-    key: progressKeyOf(sourceKey, vodId, episodeIndex),
-    position,
-    duration,
-    updatedAt: Date.now(),
+  if (!Number.isFinite(duration) || !Number.isFinite(position) || duration <= 0 || position < 1) return;
+  await db.transaction('rw', db.progress, db.historySyncQueue, async () => {
+    const key = progressKeyOf(sourceKey, vodId, episodeIndex);
+    const row = { key, position, duration, updatedAt: Date.now() };
+    await db.progress.put(row);
+    await db.historySyncQueue.put(makeOperation('progress', key, row, row.updatedAt));
   });
 }
 
 export async function clearProgress(sourceKey: string, vodId: string, episodeIndex: number): Promise<void> {
-  await db.progress.delete(progressKeyOf(sourceKey, vodId, episodeIndex));
+  await db.transaction('rw', db.progress, db.historySyncQueue, async () => {
+    const key = progressKeyOf(sourceKey, vodId, episodeIndex);
+    await db.progress.delete(key);
+    await db.historySyncQueue.put(makeOperation('progress', key, null));
+  });
 }
 
 export async function addSearchHistory(text: string): Promise<void> {

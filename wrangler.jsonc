@@ -25,6 +25,14 @@
       "custom_domain": true
     }
   ],
+  "d1_databases": [
+    {
+      "binding": "HISTORY_DB",
+      "database_name": "libretv-history",
+      "database_id": "c4af9725-47ff-43d5-87bc-9406033bfdc9",
+      "migrations_dir": "migrations"
+    }
+  ],
   "observability": {
     "enabled": true
   }
