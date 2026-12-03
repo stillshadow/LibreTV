@@ -19,6 +19,7 @@ import {
 import { buildWatchUrl, cn, formatRelativeTime, formatTime } from '@/lib/utils';
 import { useToast } from './toast';
 import { resolveSource, useAppStore } from '@/lib/store';
+import { syncHistory } from '@/lib/history-sync';
 
 /**
  * 观看历史面板（IndexedDB 实时查询）。
@@ -42,6 +43,7 @@ export function HistoryPanel({ open, onClose }: { open: boolean; onClose: () => 
   // 关闭后重置搜索词：下次打开回到完整列表，不残留上次的过滤状态
   useEffect(() => {
     if (!open) setQuery('');
+    else void syncHistory();
   }, [open]);
 
   const keyword = query.trim().toLowerCase();
@@ -127,7 +129,7 @@ export function HistoryPanel({ open, onClose }: { open: boolean; onClose: () => 
         confirmLabel="清空"
         onCancel={() => setConfirmClear(false)}
         onConfirm={() => {
-          void clearAllHistory().then(() => toast('观看历史已清空', 'success'));
+          void clearAllHistory().then(() => { toast('观看历史已清空', 'success'); void syncHistory(); });
           setConfirmClear(false);
         }}
       />
@@ -160,6 +162,7 @@ function HistoryItem({ item }: { item: HistoryEntry }) {
 
   const remove = () => {
     void removeHistory(item.sourceKey, item.vodId).then(() => {
+      void syncHistory();
       // 轻操作：给撤销窗口，恢复时写回原记录
       toast('已删除该记录', 'info', {
         action: {
@@ -176,7 +179,7 @@ function HistoryItem({ item }: { item: HistoryEntry }) {
               playbackPosition: item.playbackPosition,
               duration: item.duration,
               timestamp: item.timestamp,
-            }).then(() => toast('已恢复', 'success'));
+            }).then(() => { toast('已恢复', 'success'); void syncHistory(); });
           },
         },
       });
@@ -187,10 +190,6 @@ function HistoryItem({ item }: { item: HistoryEntry }) {
     <li className="relative group">
       <Link
         href={href}
-        onClick={() => {
-          // 点击即同步一次时间戳，置顶最近观看
-          upsertHistory({ ...item, timestamp: Date.now() }).catch(() => {});
-        }}
         className="block bg-card hover:bg-hover rounded-lg p-3 pr-10 transition-colors"
       >
         <div className="flex items-center gap-3">
