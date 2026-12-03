@@ -42,7 +42,7 @@ export function parseOperation(input: unknown): SyncOperation | null {
   const { kind, key, opId, updatedAt, legacy, value } = input;
   if ((kind !== 'history' && kind !== 'progress' && kind !== 'clear') ||
       !str(key, 4096) || !str(opId, 100) || !int(updatedAt) || updatedAt === 0 || typeof legacy !== 'boolean') return null;
-  const common = { id: queueId(kind, key), kind, key, opId, updatedAt, legacy };
+  const common: Omit<SyncOperation, 'value'> = { id: queueId(kind, key), kind, key, opId, updatedAt, legacy };
   if (kind === 'clear') return key === '*' && value === null && !legacy ? { ...common, value: null } : null;
   if (value === null) return !legacy ? { ...common, value: null } : null;
   if (!object(value)) return null;
