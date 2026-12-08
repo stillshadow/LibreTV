@@ -1,6 +1,7 @@
 import type { SourceConfig } from './types';
 import type { SourceSubscription, LiveSubscription } from './store';
 import type { SkipMark } from './skip-marks';
+import { subKeyPrefix, keyBelongsToSubscription } from './source-key';
 
 export interface CloudSettings {
   customAPIs: SourceConfig[];
@@ -67,21 +68,24 @@ function initialSelection(local: string[], remote: string[], known: Set<string>)
   return [...new Set([...remote,...local.filter(k=>!known.has(k))])];
 }
 /** 首次迁移合并已有来源；之后只提交相对于上次云端快照的增删改。 */
-export function mergeSettings(base: CloudSettings | null, local: CloudSettings, remote: CloudSettings): CloudSettings {
+export function mergeSettings(base: CloudSettings | null, local: CloudSettings, remote: CloudSettings, knownLiveEnvUrls: string[] = []): CloudSettings {
   const known = new Set([...remote.envKeysSeen,...remote.customAPIs.map(s=>s.key)]);
-  const liveKnown = new Set([...remote.liveSelectedUrls,...remote.liveSubscriptions.map(s=>s.url)]);
+  const liveKnown = new Set([...remote.liveSelectedUrls,...remote.liveSubscriptions.map(s=>s.url),...knownLiveEnvUrls]);
   // 旧版本的 custom_0 等编号在不同设备可能撞名。只在首次迁移时为冲突源分配稳定新键。
   if (!base) {
     const taken = new Map(remote.customAPIs.map(s=>[s.key,s.url]));
     const reserved = new Set([...taken.keys(),...local.customAPIs.map(s=>s.key)]);
     const renamed = new Map<string,string>();
-    const customAPIs = local.customAPIs.map(s=>{
+    const sharedPrefixes = remote.subscriptions.map(s=>subKeyPrefix(s.url));
+    const sharedSource = (key:string)=>sharedPrefixes.some(p=>keyBelongsToSubscription(key,p));
+    const customAPIs = local.customAPIs.filter(s=>!sharedSource(s.key)).map(s=>{
       if (!taken.has(s.key) || taken.get(s.key)===s.url) return s;
       let i=0; let key=s.key+'_migrated_'+i;
-      while(reserved.has(key)){key=s.key+'_migrated_'+(++i)}
+      while(reserved.has(key)&&taken.get(key)!==s.url){key=s.key+'_migrated_'+(++i)}
+      if(taken.get(key)===s.url)known.add(key);
       reserved.add(key);renamed.set(s.key,key);return {...s,key};
     });
-    local={...local,customAPIs,selectedKeys:local.selectedKeys.map(k=>renamed.get(k)??k)};
+    local={...local,customAPIs,selectedKeys:local.selectedKeys.filter(k=>!sharedSource(k)).map(k=>renamed.get(k)??k)};
   }
   const marks = mergeEntries(base ? Object.entries(base.skipMarks) : null,
     Object.entries(local.skipMarks),Object.entries(remote.skipMarks),v=>v[0]);

@@ -39,7 +39,8 @@ export function startSettingsSync():()=>void {
       if(!remote.enabled){disabled=true;return}
       for(let attempt=0;attempt<3;attempt++){
         const local=snapshot(useAppStore.getState());
-        const merged=remote.value?mergeSettings(base,local,remote.value):local;
+        const knownLiveEnvUrls=useAppStore.getState().liveEnvSources.filter(s=>remote.value?.liveEnvKeysSeen.includes(s.key)).map(s=>s.url);
+        const merged=remote.value?mergeSettings(base,local,remote.value,knownLiveEnvUrls):local;
         if(!remote.value||!sameSettings(merged,remote.value)){
           remote=await request({action:'write',revision:remote.revision,value:merged});
           if(stopped)return;

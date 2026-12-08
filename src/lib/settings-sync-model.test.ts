@@ -24,6 +24,16 @@ describe('cloud settings merge',()=>{
     const base={...empty(),customAPIs:[a]};
     expect(mergeSettings(base,base,empty()).customAPIs).toEqual([]);
   });
+  it('does not duplicate an already migrated legacy source on retry',()=>{
+    const initial={...empty(),customAPIs:[b],selectedKeys:[b.key]};
+    const first=mergeSettings(null,initial,{...empty(),customAPIs:[a]});
+    expect(mergeSettings(null,initial,first)).toEqual(first);
+  });
+  it('does not restore a disabled preset live source on a new device',()=>{
+    const address='https://example.test/live.m3u';
+    expect(mergeSettings(null,{...empty(),liveSelectedUrls:[address]},
+      {...empty(),liveEnvKeysSeen:['envlive_0']},[address]).liveSelectedUrls).toEqual([]);
+  });
   it('validates a portable snapshot',()=>{
     expect(parseSettings(empty())).toEqual(empty());
     expect(parseSettings({...empty(),customAPIs:[{key:'bad'}]})).toBeNull();
