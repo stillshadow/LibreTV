@@ -300,10 +300,10 @@ export function allLiveSources(state: Pick<AppState, 'liveEnvSources' | 'liveSub
 }
 
 function nextCustomKey(apiList: SourceConfig[]): string {
-  let i = 0;
-  const used = new Set(apiList.map((a) => a.key));
-  while (used.has(`custom_${i}`)) i++;
-  return `custom_${i}`;
+  const used = new Set(apiList.map(a => a.key));
+  let key: string;
+  do { key = 'custom_' + crypto.randomUUID(); } while (used.has(key));
+  return key;
 }
 
 /**

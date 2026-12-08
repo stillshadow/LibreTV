@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS settings_sync (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  revision INTEGER NOT NULL,
+  value TEXT NOT NULL
+);

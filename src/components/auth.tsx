@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, onUnauthorized, STATUS_QUERY_KEY } from '@/lib/client-api';
 import { applyEnvPresets } from '@/lib/subscription-sync';
 import { startHistorySync } from '@/lib/history-sync';
+import { startSettingsSync } from '@/lib/settings-sync';
 import type { AuthStatusResponse } from '@/lib/types';
 import { useToast } from './toast';
 
@@ -81,7 +82,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
-    if (verified) return startHistorySync();
+    if (verified) {
+      const stopHistory = startHistorySync();
+      const stopSettings = startSettingsSync();
+      return () => { stopHistory(); stopSettings(); };
+    }
   }, [verified]);
 
   const openLogin = useCallback(() => setModalOpen(true), []);
