@@ -5,6 +5,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { Header } from '@/components/header';
 import { PanHome } from '@/components/pan-home';
+import { Screening } from '@/components/screening';
+import './screening.css';
 import { RecommendSection } from '@/components/douban-section';
 import { DetailModal } from '@/components/detail-modal';
 import { AggregatedCard, aggregateResults } from '@/components/video-card';
@@ -35,7 +37,10 @@ export default function HomePage() {
 
 function HomeMode() {
   const params=useSearchParams();
-  return params.has('s')||params.get('legacy')==='1'?<HomeContent />:<PanHome />;
+  if(params.has('s')||params.get('legacy')==='1')return <HomeContent />;
+  const view=params.get('view'),embedded=params.get('desktop')==='1';
+  if(view==='library'||params.has('panError'))return <PanHome embedded={embedded}/>;
+  return <Screening key={view==='manage'?'manage':'watch'} manage={view==='manage'} embedded={embedded}/>;
 }
 
 function HomeContent() {

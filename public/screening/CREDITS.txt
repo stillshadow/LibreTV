@@ -1,0 +1,15 @@
+The two films and their stills in this directory are separate works with their own licenses. The LibreTV license does not replace their licenses.
+
+Caminandes 2 — Gran Dillama (2013)
+© Blender Foundation | caminandes.com
+Source https://commons.wikimedia.org/wiki/File:Caminandes_-_Gran_Dillama_-_Blender_Foundation%27s_new_Open_Movie.webm
+CC BY-SA 3.0 https://creativecommons.org/licenses/by-sa/3.0/
+gran.mp4 is the complete film transcoded to H.264/AAC at 960×540. gran.jpg is a still taken at 38 seconds. Both are distributed under CC BY-SA 3.0.
+
+Caminandes 3 — Llamigos (2016)
+© Blender Foundation | caminandes.com
+Source https://commons.wikimedia.org/wiki/File:Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm
+CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
+llamigos.mp4 is the complete film transcoded to H.264/AAC at 960×540. llamigos.jpg is a still taken at 38 seconds. Both are distributed under CC BY 3.0.
+
+No endorsement by the authors or distributors is implied.

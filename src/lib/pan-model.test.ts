@@ -1,6 +1,11 @@
 import {describe,it,expect} from 'vitest';
 import {baiduMedia,baiduShare,parseBaidu,fileFrom,progressFrom,shareFrom} from './pan-model';
 describe('影阁网盘数据边界',()=>{
+ it('preserves numeric and quoted transfer IDs across nested pages',()=>{
+  const page=parseBaidu('{"list":[{"fsid":18446744073709551615,"size":42},{"fsid":"9007199254740993"}],"page":1}');
+  expect(fileFrom({fsid:"18446744073709551615",path:"/test.mp4"})?.id).toBe("18446744073709551615");
+  expect(page).toEqual({list:[{fsid:'18446744073709551615',size:42},{fsid:'9007199254740993'}],page:1});
+ });
  it('retains exact file and account IDs',()=>{
   const row=parseBaidu('{"uk":12345678901234567890,"fs_id":9876543210987654321,"path":"/video.mp4","isdir":0}');
   expect(row.uk).toBe('12345678901234567890');

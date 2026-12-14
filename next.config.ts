@@ -19,7 +19,13 @@ const nextConfig: NextConfig = {
   // 本地 next start 在 standalone 模式下不受支持，故按环境切换
   output: process.env.DOCKER_BUILD === '1' ? 'standalone' : undefined,
   reactStrictMode: true,
-  env: { APP_VERSION: readAppVersion() },
+  env: {
+    APP_VERSION: readAppVersion(),
+    // Cloudflare's ASSETS binding may omit Content-Length for static movies.
+    SCREENING_BYTES: JSON.stringify(Object.fromEntries(['gran','llamigos'].map(id=>[
+      id,fs.statSync(path.join(process.cwd(),'public','screening',id+'.mp4')).size,
+    ]))),
+  },
   // 采集站/豆瓣等上游地址在运行时由用户配置，构建期无法枚举，关闭图片优化改用 <img>
   images: { unoptimized: true },
 };

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { guardRequest } from '@/lib/api-guard';
-import { shareFrom, validId, validPath, progressFrom, libraryRoot, inLibrary } from '@/lib/pan-model';
+import { shareFrom, validId, validPath, progressFrom, libraryRoot, readableLibraries, inLibrary } from '@/lib/pan-model';
 import { PanUpstreamError, upstream, safeFailure, haisouCode } from '@/lib/pan-upstream';
 import { filterValidShares, uniqueShares } from '@/lib/pan-validation';
 import type { PanShare } from '@/lib/pan-model';
@@ -11,7 +11,7 @@ export const runtime='nodejs';
 export const dynamic='force-dynamic';
 type Context={params:Promise<{action:string}>};
 function back(req:Request,error?:string){
-  const target=new URL('/',req.url);if(error)target.searchParams.set('panError',error);
+  const target=new URL('/?view=library',req.url);if(error)target.searchParams.set('panError',error);
   const response=NextResponse.redirect(target);response.headers.set('Cache-Control','private, no-store');response.headers.set('Referrer-Policy','no-referrer');return response;
 }
 function denied(req:Request){const result=guardRequest(req);result?.headers.set('Cache-Control','private, no-store');return result}
@@ -22,7 +22,7 @@ export async function GET(req:Request,{params}:Context){
     const current=session(req);
     const root=current?libraryRoot(current.account.paths):null;
     // Do not send other authorized directories to the browser.
-    return json({configured:configured(),searchConfigured:!!process.env.HAISOU_API_KEY,account:current?{...current.account,paths:root?[root]:[]}:null,libraryRoot:root,canCreate:!!current?.account.paths.includes('/')});
+    return json({configured:configured(),searchConfigured:!!process.env.HAISOU_API_KEY,account:current?{...current.account,paths:readableLibraries(current.account.paths)}:null,libraryRoot:root,canCreate:!!current?.account.paths.includes('/')});
   }
   if(action==='login'){
     if(!configured())return back(req,'百度网盘开放平台尚未配置');

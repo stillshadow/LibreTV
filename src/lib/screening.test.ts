@@ -1,0 +1,87 @@
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
+import {getCloudflareContext} from '@opennextjs/cloudflare';
+import {GET, POST} from '@/app/api/screening/route';
+import {GET as status} from '@/app/api/status/route';
+import {mediaRange,sliceStream} from './screening-range';
+import {initialProgramme,publicVideo,validateProgramme} from './screening';
+import {signSession} from './auth';
+
+vi.mock('@opennextjs/cloudflare',()=>({getCloudflareContext:vi.fn()}));
+const origin='https://screening.example.org';
+const endpoint=origin+'/api/screening';
+const viewer=()=>new Request(endpoint);
+const operator=()=>({cookie:'ltv_session='+signSession().token,origin,'Content-Type':'application/json','x-screening-action':'publish'});
+const update=(body:unknown,headers:HeadersInit=operator())=>POST(new Request(endpoint,{method:'POST',body:JSON.stringify(body),headers}));
+beforeEach(()=>{
+  vi.stubEnv('PASSWORD','test-only');vi.stubEnv('PROXY_SECRET','mock');
+  let row:{revision:number;films:string}|undefined;
+  const db={prepare:(sql:string)=>{
+    let values:unknown[]=[];
+    const statement={
+      bind:(...args:unknown[])=>{values=args;return statement},
+      first:async()=>row,
+      run:async()=>{
+        if(sql.startsWith('INSERT')&&!row||sql.startsWith('UPDATE')&&row?.revision===values[1]){
+          row={revision:(row?.revision||0)+1,films:values[0] as string};
+          return {meta:{changes:1}};
+        }
+        return {meta:{changes:0}};
+      }
+    };
+    return statement;
+  }};
+  vi.mocked(getCloudflareContext).mockResolvedValue({env:{HISTORY_DB:db}} as never);
+});
+afterEach(()=>{vi.unstubAllEnvs();vi.resetAllMocks()});
+
+it('shows public films without login and hides unpublished rows, including from stale edits',async()=>{
+  const result=await GET(viewer());
+  expect(await result.json()).toEqual(initialProgramme);
+  const edit=structuredClone(initialProgramme);edit.films[0].visible=false;
+  const saved=await update(edit);expect(saved.status).toBe(200);
+  expect((await update(edit)).status).toBe(409);
+  expect((await (await GET(viewer())).json()).films).toEqual([edit.films[1]]);
+  const managed=await GET(new Request(endpoint+'?manage=1',{headers:operator()}));
+  expect((await managed.json()).films).toHaveLength(2);
+  expect((await update({...edit,revision:1})).status).toBe(200);
+  expect((await update({...edit,revision:1})).status).toBe(409);
+});
+it('guards management and never allows cross-origin mutations, malformed cookies or credential URLs',async()=>{
+  expect((await GET(new Request(endpoint+'?manage=1'))).status).toBe(401);
+  expect((await update(initialProgramme,{})).status).toBe(401);
+  expect((await update(initialProgramme,{...operator(),cookie:'ltv_session=%T'})).status).toBe(401);
+  expect((await update(initialProgramme,{...operator(),origin:'https://other.example.org'})).status).toBe(403);
+  expect((await update({films:[],revision:0})).status).toBe(400);
+  expect(getCloudflareContext).not.toHaveBeenCalled();
+  for(const url of ['https://user:pw@media.example.org/x.mp4','http://media.example.org/x.mp4','https://localhost/x.mp4','https://127.0.0.1/x.mp4','https://pan.baidu.com/a.mp4','/api/pan/media','https://media.example.org/x.mp4?token=private','https://media.example.org/x.webm#private'])
+    expect(publicVideo(url)).toBeNull();
+  expect(publicVideo('https://media.example.org/x.mp4')).toBe('https://media.example.org/x.mp4');
+});
+it('never forwards extra account data or accepts a replacement builtin source',()=>{
+  const data=structuredClone(initialProgramme);
+  const film={...data.films[0],account:'never',id:crypto.randomUUID(),src:'https://media.example.org/x.mp4'};
+  data.films.push(film);
+  expect(validateProgramme(data)?.films[2]).not.toHaveProperty('account');
+  data.films[0].src='https://media.example.org/b.mp4';
+  expect(validateProgramme(data)).toBeNull();
+});
+it('returns no presets to anonymous users even with production defaults configured',async()=>{
+  vi.stubEnv('DEFAULT_SOURCES',JSON.stringify([{name:'secret-source',url:'https://media.example.org/api'}]));
+  const res=await status(viewer());
+  expect(res.headers.get('cache-control')).toContain('no-store');
+  const body=await res.json();
+  expect(body.defaultSources).toEqual([]);expect(body.verified).toBe(false);
+});
+
+it('slices across stream chunks, supports suffixes, and rejects invalid or multi ranges',async()=>{
+  expect(mediaRange('bytes=0-1',6)).toEqual({start:0,end:1});
+  expect(mediaRange('bytes=-3',6)).toEqual({start:3,end:5});
+  expect(mediaRange('bytes=2-',6)).toEqual({start:2,end:5});
+  expect(mediaRange('bytes=5-9',6)).toEqual({start:5,end:5});
+  for(const range of ['bytes=6-','bytes=0-1,2-3','bytes=-0','bytes=2-1','items=0-1','bytes=-'])expect(mediaRange(range,6)).toBeNull();
+  const stream=new ReadableStream<Uint8Array>({start(controller){
+    for(const part of ['ab','cd','ef'])controller.enqueue(new TextEncoder().encode(part));
+    controller.close();
+  }});
+  expect(await new Response(sliceStream(stream,1,4)).text()).toBe('bcde');
+});

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { PanUpstreamError, upstream, baiduCode } from './pan-upstream';
-import { baiduMedia, fileFrom, parseBaidu, validId, validPath, videoName, libraryRoot, inLibrary, libraryChild, type PanAccount, type PanHistory } from './pan-model';
+import { CLI_LIBRARY, baiduMedia, fileFrom, parseBaidu, validId, validPath, videoName, libraryRoot, readRoot, inLibrary, libraryChild, type PanAccount, type PanHistory } from './pan-model';
 
 export const SESSION = 'yingge_pan';
 export const STATE = 'yingge_oauth_state';
@@ -78,17 +78,18 @@ export async function createLibrary(current:PanSession){
   return {root};
 }
 export async function listFiles(current:PanSession,dir:string,page:number) {
-  const root=rootFor(current),target=dir||root;
-  if(!inLibrary(root,target,true))throw Error('目录超出影视库范围');
+  const target=dir||rootFor(current),root=readRoot(current.account.paths,target);
+  if(!root||!inLibrary(root,target,true))throw Error('目录超出影视库范围');
   const data=await baidu('/rest/2.0/xpan/file',{method:'list',dir:target,order:'name',start:String((page-1)*100),limit:'100',access_token:current.token});
   if(!Array.isArray(data.list))throw Error('网盘目录读取失败');
   return {files:data.list.map(fileFrom).filter(file=>file&&libraryChild(root,target,file)&&(file.folder||videoName(file.name))),more:data.list.length===100,root};
 }
 async function libraryVideo(current:PanSession,id:string,download:boolean){
-  const root=rootFor(current);
+  const primary=rootFor(current);
+  if(!download&&primary===CLI_LIBRARY)throw Error('转存影视库为只读目录');
   const meta=await baidu('/rest/2.0/xpan/multimedia',{method:'filemetas',fsids:'['+id+']',dlink:download?'1':'0',access_token:current.token});
   const row=Array.isArray(meta.list)?meta.list[0]:null,file=fileFrom(row);
-  if(!file||file.id!==id||file.folder||!videoName(file.name)||!inLibrary(root,file.path))throw Error('该文件不存在或不属于影视库');
+  if(!file||file.id!==id||file.folder||!videoName(file.name)||!inLibrary(download?readRoot(current.account.paths,file.path):primary,file.path))throw Error('该文件不存在或不属于影视库');
   return {row,file};
 }
 export async function deleteLibraryVideo(current:PanSession,id:string,expectedPath:string){

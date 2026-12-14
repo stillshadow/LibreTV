@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from './auth';
 import { ThemeToggle } from './theme';
+import { CLI_LIBRARY, inLibrary } from '@/lib/pan-model';
 import type { PanAccount, PanFile, PanHistory, PanShare } from '@/lib/pan-model';
 
 async function request<T>(action:string,body?:Record<string,unknown>,query?:Record<string,string>):Promise<T>{
@@ -12,8 +13,8 @@ async function request<T>(action:string,body?:Record<string,unknown>,query?:Reco
 }
 function msg(error:unknown){return error instanceof Error?error.message:'请求失败'}
 const displayTime=(seconds:number)=>Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
-const size=(bytes:number)=>bytes? (bytes/1024/1024/1024).toFixed(2)+' GB':'';
-export function PanHome(){
+const size=(bytes:number)=>!bytes?'':bytes<1048576?Math.ceil(bytes/1024)+' KiB':bytes<1073741824?(bytes/1048576).toFixed(1)+' MiB':(bytes/1073741824).toFixed(2)+' GiB';
+export function PanHome({embedded=false}:{embedded?:boolean}){
   const auth=useAuth();
   const [state,setState]=useState<{configured:boolean;searchConfigured:boolean;account:PanAccount|null;libraryRoot:string|null;canCreate:boolean}|null>(null);
   const [tab,setTab]=useState<'search'|'files'|'history'>('search');
@@ -22,27 +23,36 @@ export function PanHome(){
   const [validation,setValidation]=useState<{checked:number;valid:number;invalid:number;unknown:number}|null>(null);
   const [dir,setDir]=useState(''),[filePage,setFilePage]=useState(1),[files,setFiles]=useState<PanFile[]>([]),[more,setMore]=useState(false),[fileReload,setFileReload]=useState(0);
   const [history,setHistory]=useState<PanHistory[]>([]),[playing,setPlaying]=useState<{id:string;name:string;resume:number;account:string}|null>(null);
-  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[historyError,setHistoryError]=useState(''),[searchFailed,setSearchFailed]=useState(false);
+  const [reading,setReading]=useState(false),[searching,setSearching]=useState(false),[notice,setNotice]=useState(''),[historyError,setHistoryError]=useState(''),[searchFailed,setSearchFailed]=useState(false);
+  const busy=tab==='files'?reading:tab==='search'&&searching;
   const player=useRef<HTMLVideoElement>(null),last=useRef(0),requestId=useRef(0);
   const accountRef=useRef<string|null>(null),stateEpoch=useRef(0);
-  const account=state?.account,root=state?.libraryRoot;
+  const account=state?.account,roots=account?.paths??[];
+  const root=roots.find(path=>inLibrary(path,dir,true))??state?.libraryRoot;
+  const secondary=root===CLI_LIBRARY||root!==state?.libraryRoot;
   const [libraryBusy,setLibraryBusy]=useState(false),[deleting,setDeleting]=useState<string|null>(null);
   const [fileError,setFileError]=useState('');
-  const refresh=useCallback(async()=>{
+  const dirRef=useRef(dir);
+  useEffect(()=>{dirRef.current=dir},[dir]);
+  const refresh=useCallback(async(signal?:AbortSignal)=>{
     const epoch=++stateEpoch.current;
     const current=await request<NonNullable<typeof state>>('state');
-    if(epoch!==stateEpoch.current)return;
+    if(signal?.aborted||epoch!==stateEpoch.current)return;
     const next=current.account?.id||null;
     if(accountRef.current!==next){accountRef.current=next;setDir(current.libraryRoot||'');setFilePage(1);setPlaying(null);setHistory([]);setFiles([]);setHistoryError('')}
+    else if(current.account&&!current.account.paths.some(path=>inLibrary(path,dirRef.current,true))){
+      setDir(current.libraryRoot||'');setFiles([]);setFilePage(1);
+    }
     setState(current);
   },[]);
   useEffect(()=>{
-    if(!auth.verified){stateEpoch.current++;accountRef.current=null;setState(null);setPlaying(null);setFiles([]);setHistory([]);return}
-    const update=()=>void refresh().catch(e=>setNotice(msg(e)));
+    if(!auth.verified){stateEpoch.current++;requestId.current++;setSearching(false);setShares([]);setKeyword('');setInput('');setValidation(null);setNotice('');accountRef.current=null;setState(null);setPlaying(null);setFiles([]);setHistory([]);return}
+    const controller=new AbortController();
+    const update=()=>void refresh(controller.signal).catch(e=>{if(!controller.signal.aborted)setNotice(msg(e))});
     update();window.addEventListener('focus',update);
-    return()=>{stateEpoch.current++;window.removeEventListener('focus',update)};
+    return()=>{controller.abort();window.removeEventListener('focus',update)};
   },[auth.verified,refresh]);
-  useEffect(()=>{const error=new URLSearchParams(window.location.search).get('panError');if(error){setNotice(error);window.history.replaceState(null,'','/')}},[]);
+  useEffect(()=>{const error=new URLSearchParams(window.location.search).get('panError');if(error){setNotice(error);window.history.replaceState(null,'','/?view=library')}},[]);
   const reloadHistory=useCallback(async()=>{
     if(!account)return;
     try{const result=await request<{items:PanHistory[]}>('history',undefined,{account:account.id});if(accountRef.current===account.id){setHistory(result.items);setHistoryError('')}}
@@ -50,22 +60,22 @@ export function PanHome(){
   },[account]);
   useEffect(()=>{if(account)void reloadHistory()},[account,reloadHistory]);
   useEffect(()=>{
-    if(!account||!root||tab!=='files')return;
+    if(!account||!root||tab!=='files'){setReading(false);return}
     let alive=true;
-    setFiles([]);setBusy(true);setFileError('');
+    setFiles([]);setMore(false);setReading(true);setFileError('');
     request<{files:PanFile[];more:boolean}>('files',undefined,{account:account.id,dir,page:String(filePage)})
       .then(result=>{if(alive&&accountRef.current===account.id){setFiles(result.files);setMore(result.more)}})
       .catch(e=>{if(alive)setFileError(msg(e))})
-      .finally(()=>{if(alive)setBusy(false)});
+      .finally(()=>{if(alive)setReading(false)});
     return()=>{alive=false};
   },[account,root,tab,dir,filePage,fileReload]);
   async function search(query:string,nextPage:number){
     const term=query.trim();if(!term)return;
     const generation=++requestId.current;
-    setBusy(true);setNotice('');setSearchFailed(false);setShares([]);setValidation(null);setKeyword(term);setTab('search');
+    setSearching(true);setNotice('');setSearchFailed(false);setShares([]);setValidation(null);setKeyword(term);setTab('search');
     try{const result=await request<{items:PanShare[];totalPages:number;validation?:{checked:number;valid:number;invalid:number;unknown:number};balanceInsufficient?:boolean}>('search',{query:term,page:nextPage,searchIn});if(generation===requestId.current){setShares(result.items);setValidation(result.validation??null);setPage(nextPage);setPages(result.totalPages);if(result.balanceInsufficient)setNotice('海搜账户余额不足，请充值后重新搜索。')}}
     catch(e){if(generation===requestId.current){setSearchFailed(true);setNotice(msg(e))}}
-    finally{if(generation===requestId.current)setBusy(false)}
+    finally{if(generation===requestId.current)setSearching(false)}
   }
   function media(id:string,download=false){return '/api/pan/media?'+new URLSearchParams({id,account:account?.id||'',...(download?{download:'1'}:{})}).toString()}
   function persist(force=false){
@@ -99,7 +109,7 @@ export function PanHome(){
     setState(previous=>previous?{...previous,account:null,libraryRoot:null,canCreate:false}:null);
     try{await request('logout',{});await refresh()}catch(e){setNotice(msg(e))}
   }
-  function openFolder(path:string){setDir(path);setFilePage(1)}
+  function openFolder(path:string){setFiles([]);setMore(false);setFileError('');setDir(path);setFilePage(1)}
   async function createLibrary(){
     if(!account||!state?.canCreate||libraryBusy)return;
     const owner=account.id;setLibraryBusy(true);setFileError('');
@@ -117,12 +127,13 @@ export function PanHome(){
     }catch(e){if(accountRef.current===owner)setFileError(msg(e))}
     finally{setDeleting(null)}
   }
-  const goFiles=()=>{setNotice('');setTab('files')};
+  const goFiles=()=>{setNotice('');setFileReload(n=>n+1);setTab('files')};
   const logged=Boolean(auth.verified&&account);
   return <div className="min-h-screen bg-page text-content">
     <header className="border-b border-line sticky top-0 z-20 bg-surface/95 backdrop-blur">
       <div className="max-w-6xl mx-auto px-4 py-3 flex items-center gap-3 flex-wrap">
-        <span className="text-xl font-semibold">池边影的影视小站</span>
+        {!embedded&&<Link className="btn-ghost" href="/">返回放映厅</Link>}
+        <span className="text-xl font-semibold">私人影视库</span>
         <div className="flex-1"/>
         <Link className="btn-ghost" href="/?legacy=1">旧版影视</Link><ThemeToggle/>
         {!auth.verified?<button className="btn-primary" onClick={auth.openLogin}>站点登录</button>:account?<><span className="text-sm text-muted">{account.name} · {account.membership===2?'超级会员':account.membership===1?'会员':'普通账号'}</span><button className="btn-ghost" onClick={()=>void logout()}>切换 / 退出账号</button></>:<button className="btn-primary" onClick={()=>{if(!state?.configured){setNotice('管理员需先配置百度网盘开放平台');return}window.location.assign('/api/pan/login')}}>登录百度网盘</button>}
@@ -130,17 +141,16 @@ export function PanHome(){
     </header>
     <main className="max-w-6xl mx-auto px-4 py-8 space-y-6">
       <section className="text-center py-6 space-y-3">
-        <h1 className="text-4xl font-bold brand-gradient">池边影的影视小站</h1>
-        <p className="text-muted text-sm">搜索公开分享，转存自己的网盘，继续上次观看。</p>
-        <form className="flex gap-2 max-w-3xl mx-auto" onSubmit={e=>{e.preventDefault();void search(input,1)}}>
+        <p className="text-muted text-sm">网盘文件和观看历史不会加入公开片单。</p>
+        <form className="flex gap-2 max-w-3xl mx-auto flex-wrap" onSubmit={e=>{e.preventDefault();void search(input,1)}}>
           <input className="input flex-1 min-w-0" placeholder="搜索百度网盘资源" value={input} maxLength={100} onChange={e=>setInput(e.target.value)}/>
           <select className="input" value={searchIn} onChange={e=>setSearchIn(e.target.value)}><option value="title">标题</option><option value="files">文件</option></select>
-          <button className="btn-primary" disabled={!auth.verified||busy||!input.trim()}>搜索</button>
+          <button className="btn-primary" disabled={!auth.verified||searching||!input.trim()}>搜索</button>
         </form>
         {auth.verified&&state&&!state.searchConfigured&&<p className="text-warning text-sm">海搜尚未配置，管理员需设置 HAISOU_API_KEY。</p>}
         {auth.verified&&state&&!state.configured&&<p className="text-warning text-sm">百度网盘授权尚未配置。</p>}
       </section>
-      <nav className="flex gap-2 border-b border-line pb-3">
+      <nav className="flex flex-wrap gap-2 border-b border-line pb-3">
         {([['search','搜索结果'],['files','我的影视库'],['history','观看历史']] as const).map(([id,label])=><button key={id} className={tab===id?'btn-primary':'btn-ghost'} onClick={()=>{setNotice('');setTab(id);if(id==='history')void reloadHistory()}}>{label}</button>)}
       </nav>
       {notice&&<p role="status" className="text-sm rounded-lg bg-chip p-3 text-warning">{notice}</p>}
@@ -163,16 +173,22 @@ export function PanHome(){
         </article>)}
         {keyword&&!busy&&!searchFailed&&!shares.length&&<p className="text-muted">{validation?'本页没有确认有效的分享，可尝试下一页。':'没有找到可显示的百度网盘分享。'}</p>}
         {keyword&&!searchFailed&&<div className="flex gap-3 items-center justify-center"><button className="btn-ghost" disabled={busy||page<=1} onClick={()=>void search(keyword,page-1)}>上一页</button><span>{page} / {pages}</span><button className="btn-ghost" disabled={busy||page>=pages} onClick={()=>void search(keyword,page+1)}>下一页</button></div>}
-        <button className="btn-ghost" onClick={goFiles}>已保存，打开我的影视库</button>
+        {shares.length>0&&<button className="btn-ghost" onClick={goFiles}>已保存，打开我的影视库</button>}
       </section>}
       {tab==='files'&&<section className="space-y-3">
         {!logged?<p className="text-muted">登录百度网盘后查看你的专属影视库。</p>:!root?<div className="card p-4 space-y-3"><p>请在百度网盘创建「池边影的影视小站」文件夹，然后重新授权该文件夹。本站不会浏览其他目录。</p><button className="btn-primary" onClick={()=>window.location.assign('/api/pan/login')}>重新授权影视库</button></div>:<>
+          {roots.length>1&&<nav aria-label="影视库目录" className="flex flex-wrap gap-2">
+            {roots.map(path=><button key={path} aria-pressed={path===root} disabled={path===root}
+              className={path===root?'btn-primary':'btn-ghost'} onClick={()=>openFolder(path)}>
+              {path===CLI_LIBRARY?'转存影视库（只读）':'原影视库'}
+            </button>)}
+          </nav>}
           <div className="flex gap-2 flex-wrap items-center"><span className="text-muted text-sm break-all flex-1">{dir===root?'我的影视库':dir.slice(root.length+1)}</span><button className="btn-ghost" onClick={()=>{setFilePage(1);setFileReload(value=>value+1)}}>刷新</button>{dir!==root&&dir.startsWith(root+'/')&&<button className="btn-ghost" onClick={()=>openFolder(dir.slice(0,dir.lastIndexOf('/')))}>上一级</button>}</div>
           {fileError&&<p role="status" className="text-warning text-sm">{fileError}</p>}
-          {fileError&&state?.canCreate&&dir===root&&<button className="btn-primary" disabled={libraryBusy} onClick={()=>void createLibrary()}>创建专属影视库</button>}
-          {files.map(file=><article className="card p-3 flex items-center gap-3 flex-wrap" key={file.id}><span className="flex-1 break-all">{file.folder?'📁 ':''}{file.name}</span>{file.folder?<button className="btn-primary" onClick={()=>openFolder(file.path)}>打开</button>:<><span className="text-xs text-muted">{size(file.size)}</span><button className="btn-primary" onClick={()=>play(file)}>播放</button><a className="btn-ghost" href={media(file.id,true)}>下载</a><button className="btn-ghost text-danger" disabled={!!deleting} onClick={()=>void deleteVideo(file)}>{deleting===file.id?'删除中…':'删除'}</button></>}</article>)}
+          {fileError&&!secondary&&state?.canCreate&&dir===root&&<button className="btn-primary" disabled={libraryBusy} onClick={()=>void createLibrary()}>创建专属影视库</button>}
+          {files.map(file=><article className="card p-3 flex items-center gap-3 flex-wrap" key={file.id}><span className="flex-1 break-all">{file.folder?'📁 ':''}{file.name}</span>{file.folder?<button className="btn-primary" onClick={()=>openFolder(file.path)}>打开</button>:<><span className="text-xs text-muted">{size(file.size)}</span><button className="btn-primary" onClick={()=>play(file)}>播放</button><a className="btn-ghost" href={media(file.id,true)}>下载</a>{!secondary&&<button className="btn-ghost text-danger" disabled={!!deleting} onClick={()=>void deleteVideo(file)}>{deleting===file.id?'删除中…':'删除'}</button>}</>}</article>)}
           {!busy&&!fileError&&!files.length&&<p className="text-muted">影视库暂无视频或子目录，请将有权观看的资源保存至专属文件夹后刷新。</p>}
-          <div className="flex gap-2 justify-center items-center"><button className="btn-ghost" disabled={busy||filePage<=1} onClick={()=>setFilePage(p=>p-1)}>上一页</button><span>{filePage}</span><button className="btn-ghost" disabled={busy||!more} onClick={()=>setFilePage(p=>p+1)}>下一页</button></div>
+          {(more||filePage>1)&&<div className="flex gap-2 justify-center items-center"><button className="btn-ghost" disabled={busy||filePage<=1} onClick={()=>setFilePage(p=>p-1)}>上一页</button><span>{filePage}</span><button className="btn-ghost" disabled={busy||!more} onClick={()=>setFilePage(p=>p+1)}>下一页</button></div>}
         </>}
       </section>}
       {tab==='history'&&<section className="space-y-3">

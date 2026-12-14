@@ -20,14 +20,14 @@ export function baiduMedia(value: string): URL {
 }
 export function parseBaidu(text: string): Record<string, unknown> {
   // Preserve long numeric IDs before JSON.parse turns them into floating-point numbers.
-  const data = JSON.parse(text.replace(/("(?:fs_id|uk)"\s*:\s*)(\d+)(?=\s*[,}])/g, '$1"$2"'));
+  const data = JSON.parse(text.replace(/("(?:fs_id|fsid|uk)"\s*:\s*)(\d+)(?=\s*[,}])/g, '$1"$2"'));
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('网盘响应格式错误');
   return data;
 }
 export function fileFrom(value: unknown): PanFile | null {
   if (!value || typeof value !== 'object') return null;
   const row = value as Record<string, unknown>;
-  const id = String(row.fs_id ?? ''), path = row.path;
+  const id = String(row.fs_id ?? row.fsid ?? ''), path = row.path;
   if (!validId(id) || !validPath(path) || path === '/') return null;
   return {id, path, name: String(row.server_filename || row.filename || path.split('/').at(-1)).slice(0, 512),
     folder: Number(row.isdir) === 1, size: Math.max(0, Number(row.size) || 0)};
@@ -52,9 +52,22 @@ export const LIBRARY_NAME='池边影的影视小站';
  * under an explicitly authorized root, can become a library. Never select the
  * user's first arbitrary authorized folder (it may contain unrelated projects). */
 export function libraryRoot(paths:string[]):string|null{
-  const exact=paths.filter(p=>validPath(p)&&p.endsWith('/'+LIBRARY_NAME));
+  const exact=[...new Set(paths.filter(p=>validPath(p)&&p.endsWith('/'+LIBRARY_NAME)))];
   if(exact.includes('/'+LIBRARY_NAME)||paths.includes('/'))return '/'+LIBRARY_NAME;
+  const nonCli=exact.filter(root=>root!==CLI_LIBRARY);
+  if(nonCli.length===1)return nonCli[0];
   return exact.length===1?exact[0]:null;
+}
+// Retain the existing primary library. Only an explicit second grant adds read access.
+export const CLI_LIBRARY='/apps/bdpan/'+LIBRARY_NAME;
+export function readableLibraries(paths:string[]):string[]{
+  const primary=libraryRoot(paths);
+  if(!primary)return [];
+  return primary!==CLI_LIBRARY && paths.includes(CLI_LIBRARY)
+    ? [primary,CLI_LIBRARY] : [primary];
+}
+export function readRoot(paths:string[],path:string){
+  return readableLibraries(paths).find(root=>inLibrary(root,path,true))??null;
 }
 export function inLibrary(root:string|null,path:unknown,includeRoot=false):path is string{
   return !!root&&validPath(root)&&validPath(path)&&(path.startsWith(root+'/')||(includeRoot&&path===root));
