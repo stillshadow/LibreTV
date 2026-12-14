@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { guardRequest } from '@/lib/api-guard';
 import { shareFrom, validId, validPath, progressFrom } from '@/lib/pan-model';
+import { PanUpstreamError, upstream, safeFailure, haisouCode } from '@/lib/pan-upstream';
 import { SESSION, STATE, configured, cookie, cookieOptions, authURL, exchange, seal, session, json, listFiles, streamFile, history, saveHistory, removeHistory } from '@/lib/pan-server';
 
 export const runtime='nodejs';
@@ -28,9 +29,9 @@ export async function GET(req:Request,{params}:Context){
     if(!configured()||!code||!state||state!==expected){const res=back(req,'授权取消或状态校验失败');res.cookies.delete(STATE);return res}
     try{
       const current=await exchange(code,state),res=back(req);
-      const token=seal(current);if(token.length>3800)throw Error('授权数据过长，请减少授权目录');
+      const token=seal(current);if(token.length>3800)throw new PanUpstreamError('授权数据过长，请减少授权目录');
       res.cookies.set(SESSION,token,{...cookieOptions,maxAge:Math.floor((current.expires-Date.now())/1000)});res.cookies.delete(STATE);return res;
-    }catch{const res=back(req,'百度网盘授权失败，请确认应用回调地址和网盘权限');res.cookies.delete(STATE);return res}
+    }catch(error){const res=back(req,safeFailure(error,'百度授权完成后保存会话失败，请检查站点配置'));res.cookies.delete(STATE);return res}
   }
   const current=session(req);
   if(!current)return json({error:'请先登录百度网盘'},401);
@@ -62,11 +63,12 @@ export async function POST(req:Request,{params}:Context){
     const apiKey=process.env.HAISOU_API_KEY;if(!apiKey)return json({error:'服务器尚未设置 HAISOU_API_KEY'},503);
     try{
       const target=new URL('https://apiok.us/api/b9d1/search');target.searchParams.set('apikey',apiKey);
-      const response=await fetch(target,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query,platforms:['baidu'],searchIn:body.searchIn==='files'?'files':'title',page,pageSize:30}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(65_000)});
-      const data=await response.json();
-      if(!response.ok||data.code!==0||!Array.isArray(data.result?.items))return json({error:'海搜请求失败，请检查 API 权限或余额'},502);
+      const raw=await upstream(target,'海搜',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({query,platforms:['baidu'],searchIn:body.searchIn==='files'?'files':'title',page,pageSize:30})},65_000);
+      let data;
+      try{data=JSON.parse(raw)}catch{throw new PanUpstreamError('海搜返回非 JSON 响应，请在 API 调试助手中检查接口')}
+      if(!data||data.code!==0||!Array.isArray(data.result?.items))throw haisouCode(data?.code);
       return json({items:data.result.items.map(shareFrom).filter(Boolean),totalPages:Math.max(1,Math.min(500,Number(data.result.pagination?.totalPages)||1))});
-    }catch{return json({error:'海搜连接失败'},502)}
+    }catch(error){return json({error:safeFailure(error,'海搜响应处理失败')},502)}
   }
   const current=session(req);if(!current)return json({error:'请先登录百度网盘'},401);
   if(body.account!==current.account.id)return json({error:'账号已切换，请刷新页面'},409);

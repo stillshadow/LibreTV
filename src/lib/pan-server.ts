@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
+import { PanUpstreamError, upstream, baiduCode } from './pan-upstream';
 import { baiduMedia, fileFrom, parseBaidu, validId, validPath, videoName, type PanAccount, type PanHistory } from './pan-model';
 
 export const SESSION = 'yingge_pan';
@@ -42,19 +43,22 @@ export function authURL(state:string) {
 }
 async function baidu(route:string,params:Record<string,string>) {
   const url=new URL(route,PAN);url.search=new URLSearchParams(params).toString();
-  const res=await fetch(url,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30_000)});
-  if(!res.ok)throw Error('百度网盘请求失败');
-  const data=parseBaidu(await res.text());
-  const error=[data.errno,data.error_code,data.error_no].map(Number).find(v=>Number.isFinite(v)&&v!==0);
-  if(error||data.error)throw Error('百度网盘请求被拒绝'+(error?'（'+error+'）':'')+'，请检查账号权限或重新授权');
+  const label=route==='/xpan/oauth/get'?'百度授权换令牌':params.method==='uinfo'?'百度账号信息':'百度网盘接口';
+  const raw=await upstream(url,label,{headers:{'Accept':'application/json'}});
+  let data:Record<string,unknown>;
+  try{data=parseBaidu(raw)}catch{throw new PanUpstreamError(label+'返回非 JSON 或格式错误')}
+  baiduCode(data,label);
   return data;
 }
 export async function exchange(code:string,state:string):Promise<PanSession> {
   const reply=await baidu('/xpan/oauth/get',{method:'token',client_id:process.env.BAIDU_APP_KEY||'',client_secret:process.env.BAIDU_APP_SECRET||'',code,state,redirect_uri:callback()});
   const data=(reply.data||reply) as Record<string,unknown>,token=data.access_token,seconds=Number(data.expires_in);
-  if(typeof token!=='string'||!token||!Number.isFinite(seconds)||seconds<1)throw Error('百度网盘授权失败');
-  const info=await baidu('/rest/2.0/xpan/nas',{method:'uinfo',access_token:token});
-  const uk=String(info.uk||'');if(!validId(uk))throw Error('无法确认网盘账号');
+  baiduCode(data,'百度授权换令牌');
+  if(typeof token!=='string'||!token||!Number.isFinite(seconds)||seconds<1)throw new PanUpstreamError('百度授权响应缺少有效令牌或有效期');
+  const accountReply=await baidu('/rest/2.0/xpan/nas',{method:'uinfo',access_token:token});
+  const info=accountReply.data&&typeof accountReply.data==='object'?accountReply.data as Record<string,unknown>:accountReply;
+  baiduCode(info,'百度账号信息');
+  const uk=String(info.uk||'');if(!validId(uk))throw new PanUpstreamError('百度账号信息缺少有效用户 ID');
   const paths=data.authorized_paths||reply.authorized_paths;
   const allowed=Array.isArray(paths)?paths.filter(validPath).slice(0,20):[];
   return {token,expires:Date.now()+Math.min(seconds,30*86400)*1000,account:{id:accountId(uk),name:String(info.netdisk_name||info.baidu_name||'百度网盘用户').slice(0,128),membership:Number(info.vip_type)||0,paths:allowed}};

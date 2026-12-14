@@ -21,7 +21,7 @@ export function PanHome(){
   const [shares,setShares]=useState<PanShare[]>([]),[page,setPage]=useState(1),[pages,setPages]=useState(1);
   const [dir,setDir]=useState('/'),[filePage,setFilePage]=useState(1),[files,setFiles]=useState<PanFile[]>([]),[more,setMore]=useState(false),[fileReload,setFileReload]=useState(0);
   const [history,setHistory]=useState<PanHistory[]>([]),[playing,setPlaying]=useState<{id:string;name:string;resume:number;account:string}|null>(null);
-  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[historyError,setHistoryError]=useState('');
+  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[historyError,setHistoryError]=useState(''),[searchFailed,setSearchFailed]=useState(false);
   const player=useRef<HTMLVideoElement>(null),last=useRef(0),requestId=useRef(0);
   const accountRef=useRef<string|null>(null),stateEpoch=useRef(0);
   const account=state?.account;
@@ -59,9 +59,9 @@ export function PanHome(){
   async function search(query:string,nextPage:number){
     const term=query.trim();if(!term)return;
     const generation=++requestId.current;
-    setBusy(true);setNotice('');setKeyword(term);setTab('search');
+    setBusy(true);setNotice('');setSearchFailed(false);setShares([]);setKeyword(term);setTab('search');
     try{const result=await request<{items:PanShare[];totalPages:number}>('search',{query:term,page:nextPage,searchIn});if(generation===requestId.current){setShares(result.items);setPage(nextPage);setPages(result.totalPages)}}
-    catch(e){if(generation===requestId.current)setNotice(msg(e))}
+    catch(e){if(generation===requestId.current){setSearchFailed(true);setNotice(msg(e))}}
     finally{if(generation===requestId.current)setBusy(false)}
   }
   function media(id:string,download=false){return '/api/pan/media?'+new URLSearchParams({id,account:account?.id||'',...(download?{download:'1'}:{})}).toString()}
@@ -140,8 +140,8 @@ export function PanHome(){
           {share.password&&<button className="btn-ghost" onClick={()=>void navigator.clipboard.writeText(share.password).then(()=>setNotice('提取码已复制')).catch(()=>setNotice('请手动复制提取码'))}>复制提取码</button>}
           <a className="btn-primary" href={share.url} target="_blank" rel="noopener noreferrer">官网打开 / 转存</a>
         </article>)}
-        {keyword&&!busy&&!shares.length&&<p className="text-muted">没有找到可显示的百度网盘分享。</p>}
-        {keyword&&<div className="flex gap-3 items-center justify-center"><button className="btn-ghost" disabled={busy||page<=1} onClick={()=>void search(keyword,page-1)}>上一页</button><span>{page} / {pages}</span><button className="btn-ghost" disabled={busy||page>=pages} onClick={()=>void search(keyword,page+1)}>下一页</button></div>}
+        {keyword&&!busy&&!searchFailed&&!shares.length&&<p className="text-muted">没有找到可显示的百度网盘分享。</p>}
+        {keyword&&!searchFailed&&<div className="flex gap-3 items-center justify-center"><button className="btn-ghost" disabled={busy||page<=1} onClick={()=>void search(keyword,page-1)}>上一页</button><span>{page} / {pages}</span><button className="btn-ghost" disabled={busy||page>=pages} onClick={()=>void search(keyword,page+1)}>下一页</button></div>}
         <button className="btn-ghost" onClick={goFiles}>已转存，打开我的网盘</button>
       </section>}
       {tab==='files'&&<section className="space-y-3">
