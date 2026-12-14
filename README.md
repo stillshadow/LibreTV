@@ -2,7 +2,7 @@
 
 ## 池边影的影视小站 · 百度网盘私人影院
 
-首页默认进入百度网盘私人影院（工作台入口名为影阁）；旧版影视通过首页右上角入口访问。站点原有密码继续作为访问保护。部署时在 Cloudflare Worker Secrets 增加 `HAISOU_API_KEY`（海搜开放 API）、`BAIDU_APP_KEY`、`BAIDU_APP_SECRET`，保留已有 `PROXY_SECRET`，在百度网盘开放平台的现有应用中追加回调 `https://tv.stillshadow.com/api/pan/callback`，保留原工作台回调 `http://127.0.0.1:8787/oauth/callback`，多个回调以英文逗号分隔；可复用现有应用的 AppKey 与 SecretKey（需要时设置 `BAIDU_REDIRECT_URI`）。不把密钥提交到仓库。通过百度官方 OAuth 选择授权目录，海搜仅查询百度公开分享索引；任意第三方分享须在百度官网合法转存到自己的授权目录后，在网站播放或下载。原始文件使用官方 dlink 和 Range 读取，不承诺浏览器支持所有视频编码、不绕开网盘会员与权限限制。D1 的 `yingge_history` 按真实百度 UK 的 HMAC 隔离并自动创建，不复用旧影视历史。服务端未配置密钥时页面显示配置提示。实际播放、下载和授权须用真实账号验收。
+首页默认进入百度网盘私人影院（工作台入口名为影阁）；旧版影视通过首页右上角入口访问。站点原有密码继续作为访问保护。部署时在 Cloudflare Worker Secrets 增加 `HAISOU_API_KEY`（海搜开放 API）、`BAIDU_APP_KEY`、`BAIDU_APP_SECRET`，保留已有 `PROXY_SECRET`，在百度网盘开放平台的现有应用中追加回调 `https://tv.stillshadow.com/api/pan/callback`，保留原工作台回调 `http://127.0.0.1:8787/oauth/callback`，多个回调以英文逗号分隔；可复用现有应用的 AppKey 与 SecretKey（需要时设置 `BAIDU_REDIRECT_URI`）。不把密钥提交到仓库。通过百度官方 OAuth 选择授权目录，海搜仅查询百度公开分享索引；任意第三方分享须在百度官网合法转存到自己的授权目录后，在网站播放或下载。搜索结果自动验证（余额不足会提示充值）；影视库仅允许访问专属目录「池边影的影视小站」及其子目录，可在站内确认删除单个视频，不访问其他网盘目录。若只授权其他目录，需要重新授权专属目录。官方个人开发 OAuth 接口没有确认支持任意第三方分享转存，现保留百度官网转存入口，不伪造自动转存。原始文件使用官方 dlink 和 Range 读取，不承诺浏览器支持所有视频编码、不绕开网盘会员与权限限制。D1 的 `yingge_history` 按真实百度 UK 的 HMAC 隔离并自动创建，不复用旧影视历史。服务端未配置密钥时页面显示配置提示。实际播放、下载和授权须用真实账号验收。
 
 
 LibreTV Next.js 迁移版：免费在线视频聚合搜索与观看平台。基于 Next.js 15（App Router）+ TypeScript + Tailwind CSS，播放内核为 ArtPlayer + hls.js，支持亮暗双主题。

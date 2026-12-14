@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { guardRequest } from '@/lib/api-guard';
-import { shareFrom, validId, validPath, progressFrom } from '@/lib/pan-model';
+import { shareFrom, validId, validPath, progressFrom, libraryRoot, inLibrary } from '@/lib/pan-model';
 import { PanUpstreamError, upstream, safeFailure, haisouCode } from '@/lib/pan-upstream';
 import { filterValidShares, uniqueShares } from '@/lib/pan-validation';
 import type { PanShare } from '@/lib/pan-model';
-import { SESSION, STATE, configured, cookie, cookieOptions, authURL, exchange, seal, session, json, listFiles, streamFile, history, saveHistory, removeHistory } from '@/lib/pan-server';
+import { SESSION, STATE, configured, cookie, cookieOptions, authURL, exchange, seal, session, json, listFiles, streamFile, history, saveHistory, removeHistory, createLibrary, deleteLibraryVideo } from '@/lib/pan-server';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -19,7 +19,10 @@ export async function GET(req:Request,{params}:Context){
   const unauthorized=denied(req);if(unauthorized)return unauthorized;
   const {action}=await params,q=new URL(req.url).searchParams;
   if(action==='state'){
-    return json({configured:configured(),searchConfigured:!!process.env.HAISOU_API_KEY,account:session(req)?.account||null});
+    const current=session(req);
+    const root=current?libraryRoot(current.account.paths):null;
+    // Do not send other authorized directories to the browser.
+    return json({configured:configured(),searchConfigured:!!process.env.HAISOU_API_KEY,account:current?{...current.account,paths:root?[root]:[]}:null,libraryRoot:root,canCreate:!!current?.account.paths.includes('/')});
   }
   if(action==='login'){
     if(!configured())return back(req,'百度网盘开放平台尚未配置');
@@ -40,8 +43,8 @@ export async function GET(req:Request,{params}:Context){
   if(q.get('account')!==current.account.id)return json({error:'账号已切换，请刷新页面'},409);
   try{
     if(action==='files'){
-      const dir=q.get('dir')||'/',page=Number(q.get('page')||1);
-      if(!validPath(dir)||!Number.isInteger(page)||page<1||page>500)return json({error:'目录或页码无效'},400);
+      const dir=q.get('dir')||'',page=Number(q.get('page')||1);
+      if((dir!==''&&!validPath(dir))||!Number.isInteger(page)||page<1||page>500)return json({error:'目录或页码无效'},400);
       return json(await listFiles(current,dir,page));
     }
     if(action==='history')return json({items:await history(current.account.id)});
@@ -70,15 +73,22 @@ export async function POST(req:Request,{params}:Context){
       try{data=JSON.parse(raw)}catch{throw new PanUpstreamError('海搜返回非 JSON 响应，请在 API 调试助手中检查接口')}
       if(!data||data.code!==0||!Array.isArray(data.result?.items))throw haisouCode(data?.code);
       const items=uniqueShares((data.result.items as unknown[]).map(shareFrom).filter((item):item is PanShare=>item!==null)).slice(0,30);
-      const result=body.verify===true?await filterValidShares(items,apiKey):{items};
+      const result=await filterValidShares(items,apiKey);
       return json({...result,totalPages:Math.max(1,Math.min(500,Number(data.result.pagination?.totalPages)||1))});
     }catch(error){return json({error:safeFailure(error,'海搜响应处理失败')},502)}
   }
   const current=session(req);if(!current)return json({error:'请先登录百度网盘'},401);
   if(body.account!==current.account.id)return json({error:'账号已切换，请刷新页面'},409);
   try{
+    if(action==='create-library')return json(await createLibrary(current));
+    if(action==='delete-video'){
+      if(!validId(body.id)||!inLibrary(libraryRoot(current.account.paths),body.path)||body.confirm!==true)return json({error:'删除请求无效'},400);
+      await deleteLibraryVideo(current,body.id,body.path);
+      let historyRemoved=true;try{await removeHistory(current.account.id,body.id)}catch{historyRemoved=false}
+      return json({ok:true,historyRemoved});
+    }
     if(action==='progress'){const value=progressFrom(body);if(!value)return json({error:'观看进度无效'},400);await saveHistory(current.account.id,value);return json({ok:true})}
     if(action==='remove-history'){if(!validId(body.id))return json({error:'无效文件编号'},400);await removeHistory(current.account.id,body.id);return json({ok:true})}
-  }catch{return json({error:'观看历史同步失败'},503)}
+  }catch(error){return json({error:action==='delete-video'||action==='create-library'?safeFailure(error,error instanceof Error?error.message:'影视库操作失败'):'观看历史同步失败'},503)}
   return json({error:'未知接口'},404);
 }

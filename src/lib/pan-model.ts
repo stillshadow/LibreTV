@@ -46,3 +46,19 @@ export function progressFrom(value: unknown): Omit<PanHistory,'updated'> | null 
       typeof v.duration !== 'number' || !Number.isFinite(v.duration) || v.duration<0 || v.duration>1e7) return null;
   return {id:v.id,name:v.name,position:v.duration?Math.min(v.position,v.duration):v.position,duration:v.duration};
 }
+
+export const LIBRARY_NAME='池边影的影视小站';
+/** Only a deliberately named cinema directory, or its canonical root location
+ * under an explicitly authorized root, can become a library. Never select the
+ * user's first arbitrary authorized folder (it may contain unrelated projects). */
+export function libraryRoot(paths:string[]):string|null{
+  const exact=paths.filter(p=>validPath(p)&&p.endsWith('/'+LIBRARY_NAME));
+  if(exact.includes('/'+LIBRARY_NAME)||paths.includes('/'))return '/'+LIBRARY_NAME;
+  return exact.length===1?exact[0]:null;
+}
+export function inLibrary(root:string|null,path:unknown,includeRoot=false):path is string{
+  return !!root&&validPath(root)&&validPath(path)&&(path.startsWith(root+'/')||(includeRoot&&path===root));
+}
+export function libraryChild(root:string|null,dir:string,file:PanFile){
+  return inLibrary(root,dir,true)&&inLibrary(root,file.path)&&file.path.slice(0,file.path.lastIndexOf('/'))===dir;
+}

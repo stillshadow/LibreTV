@@ -6,7 +6,7 @@ describe('海搜有效性过滤',()=>{
   it('distinguishes provider failures from invalid links',()=>{
     expect(classifyValidation({code:0,result:{valid:true,status:'valid'}})).toBe('valid');
     expect(classifyValidation({code:0,result:{valid:false,status:'expired'}})).toBe('invalid');
-    expect(classifyValidation({code:1005,result:{valid:false,status:'expired'}})).toBe('unknown');
+    expect(classifyValidation({code:1005,result:{valid:false,status:'expired'}})).toBe('balance');
     expect(classifyValidation({code:0,result:{valid:false,status:'timeout'}})).toBe('unknown');
   });
   it('deduplicates and filters while preserving result order',async()=>{
@@ -18,5 +18,12 @@ describe('海搜有效性过滤',()=>{
     expect(check).toHaveBeenCalledTimes(4);
     await filterValidShares([a,b],'fake-key',check);
     expect(check).toHaveBeenCalledTimes(4);
+  });
+  it('stops scheduling further checks on balance exhaustion',async()=>{
+    const check=vi.fn(async()=> 'balance' as const);
+    const result=await filterValidShares(Array.from({length:20},(_,i)=>share('balance-'+i)),'fake-key',check);
+    expect(result.balanceInsufficient).toBe(true);
+    expect(result.items).toEqual([]);
+    expect(check).toHaveBeenCalledTimes(6);
   });
 });

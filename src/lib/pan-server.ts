@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { PanUpstreamError, upstream, baiduCode } from './pan-upstream';
-import { baiduMedia, fileFrom, parseBaidu, validId, validPath, videoName, type PanAccount, type PanHistory } from './pan-model';
+import { baiduMedia, fileFrom, parseBaidu, validId, validPath, videoName, libraryRoot, inLibrary, libraryChild, type PanAccount, type PanHistory } from './pan-model';
 
 export const SESSION = 'yingge_pan';
 export const STATE = 'yingge_oauth_state';
@@ -41,10 +41,10 @@ export function authURL(state:string) {
   url.search=new URLSearchParams({response_type:'code',client_id:process.env.BAIDU_APP_KEY||'',redirect_uri:callback(),scope:'basic,netdisk',authorization_type:'directory',state}).toString();
   return url;
 }
-async function baidu(route:string,params:Record<string,string>) {
+async function baidu(route:string,params:Record<string,string>,body?:URLSearchParams) {
   const url=new URL(route,PAN);url.search=new URLSearchParams(params).toString();
   const label=route==='/xpan/oauth/get'?'百度授权换令牌':params.method==='uinfo'?'百度账号信息':'百度网盘接口';
-  const raw=await upstream(url,label,{headers:{'Accept':'application/json'}});
+  const raw=await upstream(url,label,{headers:{'Accept':'application/json'},...(body?{method:'POST',body}: {})});
   let data:Record<string,unknown>;
   try{data=parseBaidu(raw)}catch{throw new PanUpstreamError(label+'返回非 JSON 或格式错误')}
   baiduCode(data,label);
@@ -63,19 +63,43 @@ export async function exchange(code:string,state:string):Promise<PanSession> {
   const allowed=Array.isArray(paths)?paths.filter(validPath).slice(0,20):[];
   return {token,expires:Date.now()+Math.min(seconds,30*86400)*1000,account:{id:accountId(uk),name:String(info.netdisk_name||info.baidu_name||'百度网盘用户').slice(0,128),membership:Number(info.vip_type)||0,paths:allowed}};
 }
-function permits(account:PanAccount,path:string) {
-  return !account.paths.length || account.paths.some(root=>root==='/'||path===root||path.startsWith(root+'/'));
+function rootFor(current:PanSession){
+  const root=libraryRoot(current.account.paths);
+  if(!root)throw Error('请在百度网盘创建并授权名为「池边影的影视小站」的专属目录，或授权根目录后在本站创建影视库');
+  return root;
+}
+export async function createLibrary(current:PanSession){
+  const root=rootFor(current);
+  // The only directory we create is the canonical dedicated folder. Never
+  // create anything inside an unrelated authorized project/notes directory.
+  if(!current.account.paths.includes('/'))return {root};
+  const data=await baidu('/rest/2.0/xpan/file',{method:'create',access_token:current.token},new URLSearchParams({path:root,isdir:'1',rtype:'0'}));
+  if(data.path!==root||Number(data.isdir)!==1)throw Error('无法确认影视库目录创建成功');
+  return {root};
 }
 export async function listFiles(current:PanSession,dir:string,page:number) {
-  if(!validPath(dir)||!permits(current.account,dir))throw Error('目录超出授权范围');
-  const data=await baidu('/rest/2.0/xpan/file',{method:'list',dir,order:'name',start:String((page-1)*100),limit:'100',access_token:current.token});
+  const root=rootFor(current),target=dir||root;
+  if(!inLibrary(root,target,true))throw Error('目录超出影视库范围');
+  const data=await baidu('/rest/2.0/xpan/file',{method:'list',dir:target,order:'name',start:String((page-1)*100),limit:'100',access_token:current.token});
   if(!Array.isArray(data.list))throw Error('网盘目录读取失败');
-  return {files:data.list.map(fileFrom).filter(file=>file&&(file.folder||videoName(file.name))),more:data.list.length===100};
+  return {files:data.list.map(fileFrom).filter(file=>file&&libraryChild(root,target,file)&&(file.folder||videoName(file.name))),more:data.list.length===100,root};
+}
+async function libraryVideo(current:PanSession,id:string,download:boolean){
+  const root=rootFor(current);
+  const meta=await baidu('/rest/2.0/xpan/multimedia',{method:'filemetas',fsids:'['+id+']',dlink:download?'1':'0',access_token:current.token});
+  const row=Array.isArray(meta.list)?meta.list[0]:null,file=fileFrom(row);
+  if(!file||file.id!==id||file.folder||!videoName(file.name)||!inLibrary(root,file.path))throw Error('该文件不存在或不属于影视库');
+  return {row,file};
+}
+export async function deleteLibraryVideo(current:PanSession,id:string,expectedPath:string){
+  const {file}=await libraryVideo(current,id,false);
+  if(file.path!==expectedPath)throw Error('文件已移动，请刷新影视库后重试');
+  const data=await baidu('/rest/2.0/xpan/file',{method:'filemanager',opera:'delete',access_token:current.token},new URLSearchParams({async:'0',filelist:JSON.stringify([file.path])}));
+  if(Number(data.errno)!==0||!Array.isArray(data.info)||!data.info.some(item=>item&&item.path===file.path&&Number(item.errno)===0)||data.info.some(item=>!item||Number(item.errno)!==0))throw Error('未确认网盘删除成功，请刷新影视库核对');
 }
 export async function streamFile(req:Request,current:PanSession,id:string,download:boolean) {
-  const meta=await baidu('/rest/2.0/xpan/multimedia',{method:'filemetas',fsids:'['+id+']',dlink:'1',access_token:current.token});
-  const row=Array.isArray(meta.list)?meta.list[0]:null,file=fileFrom(row);
-  if(!file||file.id!==id||file.folder||!videoName(file.name)||!permits(current.account,file.path)||typeof row.dlink!=='string')throw Error('无法读取该视频，确认它已转存到授权目录');
+  const {row,file}=await libraryVideo(current,id,true);
+  if(typeof row.dlink!=='string')throw Error('无法读取该视频的下载链接');
   let target=baiduMedia(row.dlink);target.searchParams.set('access_token',current.token);
   const range=req.headers.get('range');
   if(range&&!/^bytes=(?:\d+-\d*|-\d+)$/.test(range))return json({error:'无效的读取范围'},416);
