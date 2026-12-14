@@ -4,6 +4,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { Header } from '@/components/header';
+import { PanHome } from '@/components/pan-home';
 import { RecommendSection } from '@/components/douban-section';
 import { DetailModal } from '@/components/detail-modal';
 import { AggregatedCard, aggregateResults } from '@/components/video-card';
@@ -27,9 +28,14 @@ const RESULT_PAGE_SIZE = 60;
 export default function HomePage() {
   return (
     <Suspense>
-      <HomeContent />
+      <HomeMode />
     </Suspense>
   );
+}
+
+function HomeMode() {
+  const params=useSearchParams();
+  return params.has('s')||params.get('legacy')==='1'?<HomeContent />:<PanHome />;
 }
 
 function HomeContent() {

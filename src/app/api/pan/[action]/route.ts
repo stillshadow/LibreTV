@@ -1,0 +1,78 @@
+import crypto from 'node:crypto';
+import { NextResponse } from 'next/server';
+import { guardRequest } from '@/lib/api-guard';
+import { shareFrom, validId, validPath, progressFrom } from '@/lib/pan-model';
+import { SESSION, STATE, configured, cookie, cookieOptions, authURL, exchange, seal, session, json, listFiles, streamFile, history, saveHistory, removeHistory } from '@/lib/pan-server';
+
+export const runtime='nodejs';
+export const dynamic='force-dynamic';
+type Context={params:Promise<{action:string}>};
+function back(req:Request,error?:string){
+  const target=new URL('/',req.url);if(error)target.searchParams.set('panError',error);
+  const response=NextResponse.redirect(target);response.headers.set('Cache-Control','private, no-store');response.headers.set('Referrer-Policy','no-referrer');return response;
+}
+function denied(req:Request){const result=guardRequest(req);result?.headers.set('Cache-Control','private, no-store');return result}
+export async function GET(req:Request,{params}:Context){
+  const unauthorized=denied(req);if(unauthorized)return unauthorized;
+  const {action}=await params,q=new URL(req.url).searchParams;
+  if(action==='state'){
+    return json({configured:configured(),searchConfigured:!!process.env.HAISOU_API_KEY,account:session(req)?.account||null});
+  }
+  if(action==='login'){
+    if(!configured())return back(req,'百度网盘开放平台尚未配置');
+    const state=crypto.randomBytes(32).toString('hex'),res=NextResponse.redirect(authURL(state));
+    res.cookies.set(STATE,state,{...cookieOptions,maxAge:600});res.headers.set('Cache-Control','private, no-store');res.headers.set('Referrer-Policy','no-referrer');return res;
+  }
+  if(action==='callback'){
+    const code=q.get('code'),state=q.get('state'),expected=cookie(req,STATE);
+    if(!configured()||!code||!state||state!==expected){const res=back(req,'授权取消或状态校验失败');res.cookies.delete(STATE);return res}
+    try{
+      const current=await exchange(code,state),res=back(req);
+      const token=seal(current);if(token.length>3800)throw Error('授权数据过长，请减少授权目录');
+      res.cookies.set(SESSION,token,{...cookieOptions,maxAge:Math.floor((current.expires-Date.now())/1000)});res.cookies.delete(STATE);return res;
+    }catch{const res=back(req,'百度网盘授权失败，请确认应用回调地址和网盘权限');res.cookies.delete(STATE);return res}
+  }
+  const current=session(req);
+  if(!current)return json({error:'请先登录百度网盘'},401);
+  if(q.get('account')!==current.account.id)return json({error:'账号已切换，请刷新页面'},409);
+  try{
+    if(action==='files'){
+      const dir=q.get('dir')||'/',page=Number(q.get('page')||1);
+      if(!validPath(dir)||!Number.isInteger(page)||page<1||page>500)return json({error:'目录或页码无效'},400);
+      return json(await listFiles(current,dir,page));
+    }
+    if(action==='history')return json({items:await history(current.account.id)});
+    if(action==='media'){
+      const id=q.get('id');if(!validId(id))return json({error:'无效文件编号'},400);
+      return await streamFile(req,current,id,q.get('download')==='1');
+    }
+    return json({error:'未知接口'},404);
+  }catch(error){return json({error:error instanceof Error?error.message:'网盘操作失败'},502)}
+}
+export async function POST(req:Request,{params}:Context){
+  const unauthorized=denied(req);if(unauthorized)return unauthorized;
+  if(!req.headers.get('content-type')?.startsWith('application/json')||req.headers.get('sec-fetch-site')==='cross-site')return json({error:'无效请求'},403);
+  const {action}=await params;
+  let body:Record<string,unknown>;
+  try{const text=await req.text();if(text.length>16000)return json({error:'请求过大'},413);body=JSON.parse(text);if(!body||typeof body!=='object'||Array.isArray(body))throw Error()}catch{return json({error:'无效请求'},400)}
+  if(action==='logout'){const res=json({ok:true});res.cookies.delete(SESSION);res.cookies.delete(STATE);return res}
+  if(action==='search'){
+    const query=typeof body.query==='string'?body.query.trim():'',page=Number(body.page||1);
+    if(!query||query.length>100||!Number.isInteger(page)||page<1||page>500)return json({error:'关键词或页码无效'},400);
+    const apiKey=process.env.HAISOU_API_KEY;if(!apiKey)return json({error:'服务器尚未设置 HAISOU_API_KEY'},503);
+    try{
+      const target=new URL('https://apiok.us/api/b9d1/search');target.searchParams.set('apikey',apiKey);
+      const response=await fetch(target,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query,platforms:['baidu'],searchIn:body.searchIn==='files'?'files':'title',page,pageSize:30}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(65_000)});
+      const data=await response.json();
+      if(!response.ok||data.code!==0||!Array.isArray(data.result?.items))return json({error:'海搜请求失败，请检查 API 权限或余额'},502);
+      return json({items:data.result.items.map(shareFrom).filter(Boolean),totalPages:Math.max(1,Math.min(500,Number(data.result.pagination?.totalPages)||1))});
+    }catch{return json({error:'海搜连接失败'},502)}
+  }
+  const current=session(req);if(!current)return json({error:'请先登录百度网盘'},401);
+  if(body.account!==current.account.id)return json({error:'账号已切换，请刷新页面'},409);
+  try{
+    if(action==='progress'){const value=progressFrom(body);if(!value)return json({error:'观看进度无效'},400);await saveHistory(current.account.id,value);return json({ok:true})}
+    if(action==='remove-history'){if(!validId(body.id))return json({error:'无效文件编号'},400);await removeHistory(current.account.id,body.id);return json({ok:true})}
+  }catch{return json({error:'观看历史同步失败'},503)}
+  return json({error:'未知接口'},404);
+}

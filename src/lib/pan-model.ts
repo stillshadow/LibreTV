@@ -1,0 +1,48 @@
+export type PanFile = { id: string; name: string; path: string; folder: boolean; size: number };
+export type PanShare = { id: string; title: string; url: string; password: string; size: number };
+export type PanAccount = { id: string; name: string; membership: number; paths: string[] };
+export type PanHistory = { id: string; name: string; position: number; duration: number; updated: number };
+export const validId = (value: unknown): value is string => typeof value === 'string' && /^[1-9]\d{0,20}$/.test(value);
+export const validPath = (value: unknown): value is string => typeof value === 'string' && value.length <= 2048 && value.startsWith('/') && (value === '/' || value.slice(1).split('/').every(x => x && x !== '.' && x !== '..' && !/[\x00-\x1f\\]/.test(x)));
+export const videoName = (name: string) => /\.(mp4|m4v|webm|ogv|mov|mkv|avi|flv|ts|wmv|mpg|mpeg)$/i.test(name);
+export function baiduShare(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.hostname === 'pan.baidu.com' && !url.port && !url.username && !url.password && /^\/(?:s\/[A-Za-z0-9_-]+|share\/init)$/.test(url.pathname) ? url.href : null;
+  } catch { return null; }
+}
+export function baiduMedia(value: string): URL {
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.port || url.username || url.password ||
+      !/(?:^|\.)(?:baidupcs\.com|pcs\.baidu\.com|pan\.baidu\.com)$/.test(url.hostname)) throw Error('百度网盘返回了不受信任的下载地址');
+  return url;
+}
+export function parseBaidu(text: string): Record<string, unknown> {
+  // Preserve long numeric IDs before JSON.parse turns them into floating-point numbers.
+  const data = JSON.parse(text.replace(/("(?:fs_id|uk)"\s*:\s*)(\d+)(?=\s*[,}])/g, '$1"$2"'));
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('网盘响应格式错误');
+  return data;
+}
+export function fileFrom(value: unknown): PanFile | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  const id = String(row.fs_id ?? ''), path = row.path;
+  if (!validId(id) || !validPath(path) || path === '/') return null;
+  return {id, path, name: String(row.server_filename || row.filename || path.split('/').at(-1)).slice(0, 512),
+    folder: Number(row.isdir) === 1, size: Math.max(0, Number(row.size) || 0)};
+}
+export function shareFrom(value: unknown): PanShare | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>, url = baiduShare(row.shareUrl);
+  if (row.platform !== 'baidu' || !url || typeof row.title !== 'string') return null;
+  return {id:String(row.hsid || url), title:row.title.slice(0,512), url, password:typeof row.sharePwd==='string'?row.sharePwd.slice(0,32):'', size:Math.max(0,Number(row.sizeBytes)||0)};
+}
+export function progressFrom(value: unknown): Omit<PanHistory,'updated'> | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string,unknown>;
+  if (!validId(v.id) || typeof v.name !== 'string' || !v.name || v.name.length>512 || !videoName(v.name) ||
+      typeof v.position !== 'number' || !Number.isFinite(v.position) || v.position<0 || v.position>1e7 ||
+      typeof v.duration !== 'number' || !Number.isFinite(v.duration) || v.duration<0 || v.duration>1e7) return null;
+  return {id:v.id,name:v.name,position:v.duration?Math.min(v.position,v.duration):v.position,duration:v.duration};
+}
