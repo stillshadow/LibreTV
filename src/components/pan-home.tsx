@@ -102,7 +102,7 @@ export function PanHome(){
   return <div className="min-h-screen bg-page text-content">
     <header className="border-b border-line sticky top-0 z-20 bg-surface/95 backdrop-blur">
       <div className="max-w-6xl mx-auto px-4 py-3 flex items-center gap-3 flex-wrap">
-        <span className="text-xl font-semibold">影阁</span>
+        <span className="text-xl font-semibold">池边影的影视小站</span>
         <div className="flex-1"/>
         <Link className="btn-ghost" href="/?legacy=1">旧版影视</Link><ThemeToggle/>
         {!auth.verified?<button className="btn-primary" onClick={auth.openLogin}>站点登录</button>:account?<><span className="text-sm text-muted">{account.name} · {account.membership===2?'超级会员':account.membership===1?'会员':'普通账号'}</span><button className="btn-ghost" onClick={()=>void logout()}>切换 / 退出账号</button></>:<button className="btn-primary" onClick={()=>{if(!state?.configured){setNotice('管理员需先配置百度网盘开放平台');return}window.location.assign('/api/pan/login')}}>登录百度网盘</button>}
@@ -110,7 +110,7 @@ export function PanHome(){
     </header>
     <main className="max-w-6xl mx-auto px-4 py-8 space-y-6">
       <section className="text-center py-6 space-y-3">
-        <h1 className="text-4xl font-bold brand-gradient">影阁 · 我的私人影院</h1>
+        <h1 className="text-4xl font-bold brand-gradient">池边影的影视小站</h1>
         <p className="text-muted text-sm">搜索公开分享，转存自己的网盘，继续上次观看。</p>
         <form className="flex gap-2 max-w-3xl mx-auto" onSubmit={e=>{e.preventDefault();void search(input,1)}}>
           <input className="input flex-1 min-w-0" placeholder="搜索百度网盘资源" value={input} maxLength={100} onChange={e=>setInput(e.target.value)}/>

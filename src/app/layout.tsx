@@ -4,11 +4,11 @@ import { Providers } from '@/components/providers';
 
 export const metadata: Metadata = {
   title: {
-    default: '池边影の影视小站',
-    template: '%s - 池边影の影视小站',
+    default: '池边影的影视小站',
+    template: '%s - 池边影的影视小站',
   },
   description:
-    '池边影の影视小站提供多源影视聚合搜索与在线观看服务，支持手机和电脑访问。',
+    '池边影的影视小站提供百度网盘资源搜索与私人视频观看服务，支持手机和电脑访问。',
   manifest: '/manifest.webmanifest',
   // 图标沿用 stillshadow.com 标识，并加入 TV 字样；同一张 SVG 导出多尺寸 + favicon.ico 兜底。
   // 只声明单张 512 时，抓取端只能拿大图缩放，小尺寸下易糊、看起来「没填满」。

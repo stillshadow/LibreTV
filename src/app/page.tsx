@@ -191,11 +191,11 @@ function HomeContent() {
           {!urlQuery && (
             <header className="text-center mb-6">
               <h1 className="pb-1 text-4xl sm:text-5xl font-bold leading-[1.25] brand-gradient">
-                池边影の影视小站
+                池边影的影视小站
               </h1>
             </header>
           )}
-          {urlQuery && <h1 className="sr-only">池边影の影视小站视频搜索</h1>}
+          {urlQuery && <h1 className="sr-only">池边影的影视小站视频搜索</h1>}
           {/* 定位容器比胶囊宽一圈：浮层按它的宽度对齐，接缝处不会与胶囊边框错位 1px */}
           <div ref={searchHistory.containerRef} className="relative w-full max-w-2xl">
             <form
