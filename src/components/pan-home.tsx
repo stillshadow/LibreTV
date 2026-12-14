@@ -19,6 +19,7 @@ export function PanHome(){
   const [tab,setTab]=useState<'search'|'files'|'history'>('search');
   const [input,setInput]=useState(''),[keyword,setKeyword]=useState(''),[searchIn,setSearchIn]=useState('title');
   const [shares,setShares]=useState<PanShare[]>([]),[page,setPage]=useState(1),[pages,setPages]=useState(1);
+  const [verify,setVerify]=useState(false),[validation,setValidation]=useState<{checked:number;valid:number;invalid:number;unknown:number}|null>(null);
   const [dir,setDir]=useState('/'),[filePage,setFilePage]=useState(1),[files,setFiles]=useState<PanFile[]>([]),[more,setMore]=useState(false),[fileReload,setFileReload]=useState(0);
   const [history,setHistory]=useState<PanHistory[]>([]),[playing,setPlaying]=useState<{id:string;name:string;resume:number;account:string}|null>(null);
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[historyError,setHistoryError]=useState(''),[searchFailed,setSearchFailed]=useState(false);
@@ -59,8 +60,8 @@ export function PanHome(){
   async function search(query:string,nextPage:number){
     const term=query.trim();if(!term)return;
     const generation=++requestId.current;
-    setBusy(true);setNotice('');setSearchFailed(false);setShares([]);setKeyword(term);setTab('search');
-    try{const result=await request<{items:PanShare[];totalPages:number}>('search',{query:term,page:nextPage,searchIn});if(generation===requestId.current){setShares(result.items);setPage(nextPage);setPages(result.totalPages)}}
+    setBusy(true);setNotice('');setSearchFailed(false);setShares([]);setValidation(null);setKeyword(term);setTab('search');
+    try{const result=await request<{items:PanShare[];totalPages:number;validation?:{checked:number;valid:number;invalid:number;unknown:number}}>('search',{query:term,page:nextPage,searchIn,verify});if(generation===requestId.current){setShares(result.items);setValidation(result.validation??null);setPage(nextPage);setPages(result.totalPages)}}
     catch(e){if(generation===requestId.current){setSearchFailed(true);setNotice(msg(e))}}
     finally{if(generation===requestId.current)setBusy(false)}
   }
@@ -117,6 +118,7 @@ export function PanHome(){
           <select className="input" value={searchIn} onChange={e=>setSearchIn(e.target.value)}><option value="title">标题</option><option value="files">文件</option></select>
           <button className="btn-primary" disabled={!auth.verified||busy||!input.trim()}>搜索</button>
         </form>
+        <label className="inline-flex items-center gap-2 text-sm text-muted"><input type="checkbox" checked={verify} disabled={busy} onChange={e=>setVerify(e.target.checked)}/>仅显示已验证有效的链接（每条需一次海搜检测额度，超免费额度可能收费）</label>
         {auth.verified&&state&&!state.searchConfigured&&<p className="text-warning text-sm">海搜尚未配置，管理员需设置 HAISOU_API_KEY。</p>}
         {auth.verified&&state&&!state.configured&&<p className="text-warning text-sm">百度网盘授权尚未配置。</p>}
       </section>
@@ -135,12 +137,13 @@ export function PanHome(){
       {busy&&<p className="text-muted text-sm">正在读取…</p>}
       {tab==='search'&&<section className="space-y-3">
         <p className="text-muted text-sm">{keyword?'“'+keyword+'” 的搜索结果':'输入关键词开始搜索。仅使用有权访问和观看的资源。'} 搜索结果为第三方分享索引，不自动下载或转存。</p>
+        {validation&&<p className="text-sm text-muted">本页检测 {validation.checked} 条，保留 {validation.valid} 条有效链接，隐藏 {validation.invalid} 条已失效和 {validation.unknown} 条未能确认的链接。检测结果不保证链接之后仍有效。</p>}
         {shares.map(share=><article key={share.id} className="card p-4 flex flex-wrap gap-3 items-center">
           <div className="flex-1 min-w-[180px]"><h3 className="font-medium break-words">{share.title}</h3><p className="text-sm text-muted mt-1">百度网盘 · {size(share.size)}{share.password?' · 提取码 '+share.password:''}</p></div>
           {share.password&&<button className="btn-ghost" onClick={()=>void navigator.clipboard.writeText(share.password).then(()=>setNotice('提取码已复制')).catch(()=>setNotice('请手动复制提取码'))}>复制提取码</button>}
           <a className="btn-primary" href={share.url} target="_blank" rel="noopener noreferrer">官网打开 / 转存</a>
         </article>)}
-        {keyword&&!busy&&!searchFailed&&!shares.length&&<p className="text-muted">没有找到可显示的百度网盘分享。</p>}
+        {keyword&&!busy&&!searchFailed&&!shares.length&&<p className="text-muted">{validation?'本页没有确认有效的分享，可尝试下一页。':'没有找到可显示的百度网盘分享。'}</p>}
         {keyword&&!searchFailed&&<div className="flex gap-3 items-center justify-center"><button className="btn-ghost" disabled={busy||page<=1} onClick={()=>void search(keyword,page-1)}>上一页</button><span>{page} / {pages}</span><button className="btn-ghost" disabled={busy||page>=pages} onClick={()=>void search(keyword,page+1)}>下一页</button></div>}
         <button className="btn-ghost" onClick={goFiles}>已转存，打开我的网盘</button>
       </section>}

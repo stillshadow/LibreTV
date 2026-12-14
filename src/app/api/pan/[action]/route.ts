@@ -3,6 +3,8 @@ import { NextResponse } from 'next/server';
 import { guardRequest } from '@/lib/api-guard';
 import { shareFrom, validId, validPath, progressFrom } from '@/lib/pan-model';
 import { PanUpstreamError, upstream, safeFailure, haisouCode } from '@/lib/pan-upstream';
+import { filterValidShares, uniqueShares } from '@/lib/pan-validation';
+import type { PanShare } from '@/lib/pan-model';
 import { SESSION, STATE, configured, cookie, cookieOptions, authURL, exchange, seal, session, json, listFiles, streamFile, history, saveHistory, removeHistory } from '@/lib/pan-server';
 
 export const runtime='nodejs';
@@ -67,7 +69,9 @@ export async function POST(req:Request,{params}:Context){
       let data;
       try{data=JSON.parse(raw)}catch{throw new PanUpstreamError('海搜返回非 JSON 响应，请在 API 调试助手中检查接口')}
       if(!data||data.code!==0||!Array.isArray(data.result?.items))throw haisouCode(data?.code);
-      return json({items:data.result.items.map(shareFrom).filter(Boolean),totalPages:Math.max(1,Math.min(500,Number(data.result.pagination?.totalPages)||1))});
+      const items=uniqueShares((data.result.items as unknown[]).map(shareFrom).filter((item):item is PanShare=>item!==null)).slice(0,30);
+      const result=body.verify===true?await filterValidShares(items,apiKey):{items};
+      return json({...result,totalPages:Math.max(1,Math.min(500,Number(data.result.pagination?.totalPages)||1))});
     }catch(error){return json({error:safeFailure(error,'海搜响应处理失败')},502)}
   }
   const current=session(req);if(!current)return json({error:'请先登录百度网盘'},401);
