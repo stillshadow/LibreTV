@@ -48,6 +48,10 @@ export async function POST(req: Request) {
     maxAge: Math.floor((expiresAt - Date.now()) / 1000),
     path: '/',
   });
+  if (!sessionFromCookieHeader(req.headers.get('cookie'))) {
+    res.cookies.set('yingge_pan','',{httpOnly:true,secure:true,sameSite:'lax',maxAge:0,path:'/'});
+    res.cookies.set('yingge_oauth_state','',{httpOnly:true,secure:true,sameSite:'lax',maxAge:0,path:'/'});
+  }
   return res;
 }
 
@@ -61,5 +65,6 @@ export async function GET(req: Request) {
 export async function DELETE() {
   const res = NextResponse.json({ success: true });
   res.cookies.set(SESSION_COOKIE, '', { httpOnly: true, maxAge: 0, path: '/' });
+  for(const name of ['yingge_pan','yingge_oauth_state'])res.cookies.set(name,'',{httpOnly:true,secure:true,sameSite:'lax',maxAge:0,path:'/'});
   return res;
 }
