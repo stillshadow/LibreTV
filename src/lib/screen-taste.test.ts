@@ -36,6 +36,15 @@ describe('taste discovery',()=>{
     expect(cards).toHaveLength(1);expect(cards[0]).toMatchObject({genres:['科幻','悬疑'],vod_name:'标题'});
     expect(JSON.stringify(cards)).not.toMatch(/secret|private|token|<br>/);
   });
+  it('fills missing categories only with verified title matches and real art from an enabled source',()=>{
+    const base={type_name:'科幻片',vod_pic:'https://example.com/poster.jpg',vod_year:2001};
+    const list=['指环王：护戒使者','魔戒预告','指环王 电影解说','另一个片名','指环王：双塔奇兵']
+      .map((title,i)=>({...base,vod_id:i,vod_name:title,...(i===4?{vod_pic:''}:{})}));
+    const rows=catalogueCards({list},cms,undefined,{genre:'奇幻',title:'指环王'});
+    expect(rows).toHaveLength(1);
+    expect(rows[0].genres).toEqual(['科幻','奇幻']);
+    expect(catalogueCards({list},cms,undefined,{genre:'冒险',title:'夺宝奇兵'})).toEqual([]);
+  });
   it('prefers intersections, rotates between genres and excludes unrelated movies and duplicate titles',()=>{
     const films=[film('a',['爱情']),film('b',['科幻']),film('c',['爱情','科幻']),film('a',['爱情']),film('d',['悬疑'])];
     const chosen=selectFilms(films,['科幻','爱情']);

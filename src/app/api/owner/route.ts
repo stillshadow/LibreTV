@@ -5,7 +5,7 @@ import {catalog,adminSources,saveCatalog,active} from '@/lib/screen-catalog';
 import {cinemaStatus,configureRank,validRankChange} from '@/lib/pan-rank';
 import {tastes} from '@/lib/screen-taste';
 import {discover} from '@/lib/screen-discover';
-import {auditSource} from '@/lib/screen-audit';
+import {auditSource,priorAudit} from '@/lib/screen-audit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -40,6 +40,14 @@ export async function POST(req: Request) {
   try { input = JSON.parse(body); } catch { return json({error:'请求无效'},400); }
   if (!['status','password','revoke','sources','audit','rank','coverage'].includes(input?.action)) return json({error:'未知操作'},400);
   try {
+    if(input.action==='audit'){
+      if(typeof input.id!=='string'||!/^(openfilms|[a-f0-9]{24})$/.test(input.id))return json({error:'请刷新目录'},409);
+      const query=typeof input.query==='string'?input.query.trim().slice(0,80):'';
+      const [session,sources,hit]=await Promise.all([readAccess(),catalog(),priorAudit(input.id,query)]);
+      const source=active(sources).find(r=>r.id===input.id);
+      if(!source||input.revision!==session.revision)return json({error:'请刷新目录'},409);
+      return json(hit||await auditSource(source,query));
+    }
     let access = await readAccess();
     // A signed catalogue check can warm the genre cache without ever
     // creating a visitor, reading a member or requesting a paid ranking.
@@ -57,10 +65,6 @@ export async function POST(req: Request) {
       if(typeof input.cinema!=='boolean'||input.automatic!==undefined||input.organize!==undefined||!validRankChange(input))
         return json({error:'请检查 DeepSeek 密钥和每日上限'},400);
       if(!await configureRank(input))return json({error:'选片设置已变化，请刷新后重试'},409);
-    }else if(input.action==='audit'){
-      const source=active(await catalog()).find(r=>r.id===input.id);
-      if(!source||input.revision!==access.revision)return json({error:'请刷新目录'},409);
-      return json(await auditSource(source,typeof input.query==='string'?input.query.trim().slice(0,80):''));
     }else if(input.action==='sources'){
       if(input.revision!==access.revision)return json({error:'请刷新目录'},409);
       try{

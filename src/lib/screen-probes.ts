@@ -32,26 +32,36 @@ async function read(ids:string[]){
   }catch{/* A missing or damaged cache never blocks a fresh measurement. */}
   return map;
 }
-async function store(id:string,s:Sample){
-  const db=await database(),now=Date.now();
-  const write=()=>db.prepare('INSERT OR REPLACE INTO yingge_probes(id,expires,result) VALUES(?,?,?)')
-    .bind(id,now+lifetime(s),JSON.stringify(technical(s))).run();
-  try{await write()}catch(error){
-    if(!/no such table: (?:main\.)?yingge_probes\b/i.test(String(error)))throw error;
-    await db.prepare(schema).run();
-    await db.prepare('CREATE INDEX IF NOT EXISTS yingge_probe_expiry ON yingge_probes(expires)').run();
-    await write();
+type DB=Awaited<ReturnType<typeof database>>;
+export function probeWrites(db:DB,records:Map<string,Sample>){
+  const now=Date.now(),statements=[];
+  for(const [id,value] of records)if(!value.cached&&value.problem!=='timeout'){
+    statements.push(db.prepare('INSERT OR REPLACE INTO yingge_probes(id,expires,result) VALUES(?,?,?)')
+      .bind(id,now+lifetime(value),JSON.stringify(technical(value))));
   }
-  // Bound cleanup work even on large, frequently changing catalogues.
-  if(id.startsWith('0'))await db.prepare('DELETE FROM yingge_probes WHERE id IN (SELECT id FROM yingge_probes WHERE expires<=? LIMIT 256)').bind(now).run();
+  if(statements.length&&[...records.keys()].some(id=>id.startsWith('0')))
+    statements.push(db.prepare('DELETE FROM yingge_probes WHERE id IN (SELECT id FROM yingge_probes WHERE expires<=? LIMIT 256)').bind(now));
+  return statements;
+}
+export function probeSchema(db:DB){
+  return [db.prepare(schema),db.prepare('CREATE INDEX IF NOT EXISTS yingge_probe_expiry ON yingge_probes(expires)')];
+}
+export async function probeMany(urls:string[],signal:AbortSignal,fresh=false){
+  const unique=new Map(urls.map(url=>[probeId(url),url]));
+  const results=fresh?new Map<string,Sample>():await read([...unique.keys()]);
+  await Promise.all([...unique].map(async ([id,url])=>{
+    if(!results.has(id))results.set(id,await measure(url,signal));
+  }));
+  return results;
 }
 export async function measured(url:string,signal:AbortSignal,fresh=false){
-  const id=probeId(url);
-  if(!fresh){
-    const hit=(await read([id])).get(id);if(hit)return hit;
-  }
-  const result=await measure(url,signal);
-  if(!signal.aborted)await store(id,result).catch(()=>{});
+  const records=await probeMany([url],signal,fresh),result=records.get(probeId(url))!;
+  if(!result.cached&&!signal.aborted)try{
+    const db=await database(),writes=probeWrites(db,records);
+    if(writes.length)try{await db.batch(writes)}catch(error){
+      if(/no such table: (?:main\.)?yingge_probes\b/i.test(String(error)))await db.batch([...probeSchema(db),...writes]);
+    }
+  }catch{/* A successful sample can be used without the cache. */}
   return result;
 }
 export async function attachSamples(films:Film[],session:string){

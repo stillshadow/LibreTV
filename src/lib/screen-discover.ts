@@ -27,10 +27,11 @@ async function cached<T>(key:string,read:()=>Promise<T[]>,ttl:number){
   try{
     const body=wrap(ctx,rows);
     if(body.length<92000){
-      await db.prepare(schema).run();
-      await db.prepare('INSERT OR REPLACE INTO yingge_discovery(id,expires,body) VALUES(?,?,?)')
-        .bind(id,now+(rows.length?ttl:180000),body).run();
-      await db.prepare('DELETE FROM yingge_discovery WHERE expires<=?').bind(now).run();
+      const updates=[db.prepare('INSERT OR REPLACE INTO yingge_discovery(id,expires,body) VALUES(?,?,?)')
+        .bind(id,now+(rows.length?ttl:180000),body),db.prepare('DELETE FROM yingge_discovery WHERE expires<=?').bind(now)];
+      try{await db.batch(updates)}catch(error){
+        if(/no such table/i.test(String(error)))await db.batch([db.prepare(schema),...updates]);
+      }
     }
   }catch{/* An unavailable cache must not hide playable choices. */}
   return rows;
@@ -44,7 +45,26 @@ export function categories(raw:Feed):Category[]{
   }
   return rows;
 }
-export function catalogueCards(raw:Feed,source:Source,category?:Category):Card[]{
+// Some catalogues only have a broad "电影" category. These terms are
+// lookups, not titles to render. Require a matching movie and its poster
+// from an enabled provider before adding the editorial genre.
+const searches:Record<Genre,string[]>={
+  冒险:['加勒比海盗','夺宝奇兵','侏罗纪公园','侏罗纪世界','古墓丽影','国家宝藏'],
+  奇幻:['指环王','霍比特人','纳尼亚传奇','神奇动物','哈利·波特','爱丽丝梦游仙境'],
+  经典:['霸王别姬','罗马假日','教父','阿甘正传','大话西游','肖申克的救赎'],
+  科幻:['流浪地球','星际穿越','黑客帝国','沙丘','银翼杀手','火星救援'],
+  悬疑:['无间道','看不见的客人','利刃出鞘','致命魔术','误杀','福尔摩斯'],
+  爱情:['爱在黎明破晓前','情书','花样年华','泰坦尼克号','初恋这件小事','爱乐之城'],
+  喜剧:['功夫','喜剧之王','飞驰人生','唐人街探案','夏洛特烦恼','疯狂的石头'],
+  动作:['叶问','碟中谍','速度与激情','警察故事','谍影重重','卧虎藏龙'],
+  动画:['千与千寻','哪吒','玩具总动员','疯狂动物城','龙猫','冰雪奇缘'],
+  剧情:['活着','美丽人生','海上钢琴师','楚门的世界','绿皮书','当幸福来敲门'],
+  惊悚:['寂静之地','惊魂记','闪灵','异形','逃出绝命镇','釜山行'],
+  纪录:['地球脉动','蓝色星球','海洋','迁徙的鸟','家园','帝企鹅日记']
+};
+type Seed={genre:Genre;title:string};
+const comparable=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/[\s·•:：._-]/g,'');
+export function catalogueCards(raw:Feed,source:Source,category?:Category,seed?:Seed):Card[]{
   if(!Array.isArray(raw?.list))return [];
   const rows:Card[]=[];
   for(const item of raw.list.slice(0,48)){
@@ -57,6 +77,11 @@ export function catalogueCards(raw:Feed,source:Source,category?:Category):Card[]
       !movieType(type+tags,title+' '+remarks)||!item.vod_pic)continue;
     const typeMatches=category&&String(item.type_id||'')===category.id;
     const genres=filmGenres(type,year,tags+(typeMatches?' '+category.name:''));
+    if(seed){
+      const match=comparable(title),expected=comparable(seed.title);
+      if(!match.startsWith(expected)||/解说|花絮|预告|特辑|幕后|宣传片|速看/.test(title))continue;
+      if(!genres.includes(seed.genre))genres.push(seed.genre);
+    }
     if(!genres.length)continue;
     rows.push({vod_id:id,vod_name:title,type_name:type,vod_pic:image,vod_year:year,vod_remarks:remarks,
       vod_content:safeText(item.vod_content,168),genres});
@@ -76,19 +101,34 @@ function rotate<T>(list:T[],seed:number){
 }
 async function fromProvider(source:Source,session:string,signal:AbortSignal,genres:Genre[],offset:number){
   const list=await cached(source.id+':classes',async()=>categories(await feed(source,signal,{ac:'list',pg:'1'})),86400000).catch(()=>[]);
-  const targets=genres.map(g=>list.find(c=>filmGenres(c.name).includes(g))||
-    list.find(c=>/^(电影|電影|影片|电影片)$/.test(c.name)));
-  const unique=[...new Map(targets.map(c=>[c?.id,c])).values()];
   const day=Math.floor((Date.now()+28800000)/86400000);
-  const sections=await Promise.all(unique.map(async category=>{
-    const params:Record<string,string>={ac:'videolist',pg:'1'};
+  type Lane={category?:Category;seed?:Seed;pg:number};
+  const targets:Lane[]=[];
+  for(const genre of genres){
+    const category=list.find(c=>filmGenres(c.name).includes(genre));
+    const sparse=genre==='经典'||genre==='奇幻'||genre==='冒险';
+    if(category)targets.push({category,pg:[1,4+day%4,12+day%7][offset]});
+    if(!category||sparse){
+      // At most two known titles per source on a single sparse interest.
+      const pool=searches[genre],start=offset*2;
+      const count=genres.length===1&&!category?2:1;
+      for(const title of pool.slice(start,start+count))targets.push({seed:{genre,title},pg:1});
+    }
+  }
+  const sections=await Promise.all(targets.slice(0,4).map(async ({category,seed,pg})=>{
+    const params:Record<string,string>={ac:'videolist',pg:String(pg)};
     if(category)params.t=category.id;
-    const key=source.id+':movies:'+(category?.id||'mixed');
-    const rows=await cached(key,async()=>catalogueCards(await feed(source,signal,params),source,category),12*3600000);
+    if(seed)params.wd=seed.title;
+    const key=source.id+':movies:'+(category?.id||seed?.genre+':'+seed?.title)+':'+pg;
+    const rows=await cached(key,async()=>{
+      const page=catalogueCards(await feed(source,signal,params),source,category,seed);
+      if(page.length||pg===1||signal.aborted)return page;
+      return catalogueCards(await feed(source,signal,{...params,pg:'1'}),source,category);
+    },12*3600000);
     const byId=new Map(rows.map(r=>[r.vod_id,r.genres]));
     return rotate(parseFilms({list:rows},source,session).map(f=>({...f,genres:byId.get(f.id)})),day+offset*7);
   }).map(task=>task.catch(()=>[] as Film[])));
-  return sections.flat();
+  return interleave(sections);
 }
 function interleave(groups:Film[][]){
   const all:Film[]=[];

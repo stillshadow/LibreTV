@@ -25,6 +25,8 @@ globalThis.fetch=async(input,init)=>{
     if(url.pathname==='/vod'&&url.searchParams.get('secret')!=='catalog-secret')return new Response(null,{status:403});
     if(url.searchParams.get('ac')==='list'&&!url.searchParams.has('wd'))
       return Response.json({class:[{type_id:11,type_name:'动画片'},{type_id:19,type_name:'科幻片'}]});
+    if(url.searchParams.get('wd')==='加勒比海盗')
+      return Response.json({list:[{vod_id:'921',vod_name:'加勒比海盗 测试',type_name:'动作片',vod_pic:'https://example.com/sea.png'}]});
     if(url.searchParams.get('t')==='19')
       return Response.json({list:[{vod_id:'321',vod_name:'银河奇旅',type_name:'科幻片',vod_pic:'https://example.com/space.png'}]});
     return Response.json({list:[{vod_id:'123',vod_name:'家庭样片',vod_year:'2026',type_name:'动画',

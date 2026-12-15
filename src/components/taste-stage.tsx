@@ -46,7 +46,18 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
   const [snapshot,setSnapshot]=useState<Snapshot>(),[hovered,choose]=useState('');
   const [offset,rotate]=useState(0),[slots,setSlots]=useState(12),[retry,request]=useState(0);
   const userAction=useRef(''),cache=useRef(new Map<string,Snapshot>()),touch=useRef(false);
-  const wall=useRef<HTMLDivElement>(null);
+  const wall=useRef<HTMLDivElement>(null),intent=useRef<ReturnType<typeof setTimeout>|null>(null);
+  function cancelHover(){
+    if(intent.current)clearTimeout(intent.current);
+    intent.current=null;
+  }
+  function preview(key:string){
+    cancelHover();
+    // Passing over the second row on the way to Play / Save should not
+    // silently switch the film that those controls apply to.
+    intent.current=setTimeout(()=>{choose(key);intent.current=null},105);
+  }
+  useEffect(()=>cancelHover,[identity,visible,offset]);
   useEffect(()=>{
     const resize=()=>setSlots(window.innerWidth<=620?6:window.innerWidth<=960?8:12);
     resize();window.addEventListener('resize',resize);
@@ -133,14 +144,14 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
       {batch.map(({film:f},i)=><div className="floater" key={f.key} style={{'--order':i} as CSSProperties}>
         <button className="floatCard" data-wide={f.poster?.startsWith('/stills/')&&!f.poster.includes('poster.')} data-picked={f.key===film?.key}
           aria-label={f.title+'，'+[f.year,f.type].filter(Boolean).join('，')} aria-describedby="tasteDetail"
-          onPointerEnter={e=>{if(e.pointerType==='mouse')choose(f.key)}}
-          onPointerDown={e=>{touch.current=e.pointerType!=='mouse'&&f.key!==film?.key}}
-          onFocus={()=>choose(f.key)}
+          onPointerEnter={e=>{if(e.pointerType==='mouse')preview(f.key)}} onPointerLeave={cancelHover}
+          onPointerDown={e=>{cancelHover();touch.current=e.pointerType!=='mouse'&&f.key!==film?.key}}
+          onFocus={()=>{cancelHover();choose(f.key)}}
           onKeyDown={e=>{
             if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
             e.preventDefault();
             const step=e.key==='ArrowLeft'?-1:e.key==='ArrowRight'?1:e.key==='ArrowDown'?slots/2:-slots/2;
-            wall.current?.querySelectorAll('button')[(i+step+batch.length)%batch.length]?.focus();
+            wall.current?.querySelectorAll('button')[((i+step)%batch.length+batch.length)%batch.length]?.focus();
           }}
           onClick={e=>{
             if(touch.current&&e.detail!==0){touch.current=false;choose(f.key);return}

@@ -93,6 +93,9 @@ try {
   const inspected=await check({action:'coverage',revision,genres:['动画']});
   assert(inspected.count>=16&&inspected.posters===inspected.count&&inspected.indexed===1);
   assert(!JSON.stringify(inspected).includes('家庭样片'));
+  const sparse=await screen(a,{...explore,genres:['冒险']});
+  assert(sparse.films.some(f=>f.id==='921'&&f.genres.includes('冒险')));
+  assert(!sparse.films.some(f=>f.title==='家庭样片'));
   const local=await screen(a,explore);
   assert(local.films.some(f=>f.title==='家庭样片')&&!local.ticket);
   assert(!JSON.stringify(local).includes('example.com'));
@@ -162,6 +165,7 @@ try {
   assert.equal(stats.uhd,1);assert(!JSON.stringify(stats).includes('家庭样片'));
   const ranking=await check({action:'audit',id:source,revision,query:''});
   assert.equal(ranking.uhd,1);
+  assert.equal((await admin({action:'audit',id:source,revision:'changed',query:''})).status,409);
   const repeat=await check({action:'audit',id:source,revision,query:''});
   assert.equal(repeat.samples[0].cached,true);
   assert.equal(repeat.samples[0].latency,undefined);
