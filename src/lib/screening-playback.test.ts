@@ -30,7 +30,7 @@ describe('public playback resilience',()=>{
     video.send('loadedmetadata');expect(video.currentTime).toBe(56);
     video.send('play');video.send('playing');video.currentTime=103;video.seeking=true;
     video.send('seeking');video.send('waiting');
-    await vi.advanceTimersByTimeAsync(11999);expect(fetch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(4999);expect(fetch).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(10);expect(fetch).toHaveBeenCalledTimes(1);
     expect(video.src).toMatch(/^blob:/);
     video.currentTime=0;video.send('loadedmetadata');

@@ -33,7 +33,7 @@ beforeEach(()=>{
   }};
   vi.mocked(getCloudflareContext).mockResolvedValue({env:{HISTORY_DB:db}} as never);
 });
-afterEach(()=>{vi.unstubAllEnvs();vi.resetAllMocks()});
+afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();vi.resetAllMocks()});
 
 it('shows public films without login and hides unpublished rows, including from stale edits',async()=>{
   const result=await GET(viewer());
@@ -125,4 +125,39 @@ it('cancels the asset read when the viewer scrubs again and rejects a truncated 
   expect((await pending).done).toBe(true);
   const short=new Response('ab');
   await expect(new Response(sliceStream(short.body!,0,5)).text()).rejects.toThrow('视频数据不完整');
+});
+
+it('warms the public edge cache with a whole file, serves a native seek and tolerates eviction',async()=>{
+  const size=300000,start=size-4;
+  const src=new Uint8Array(size);src.set([2,4,6,8],start);
+  const assets=vi.fn(async()=>new Response(src,{headers:{'content-type':'video/mp4','content-length':String(size)}}));
+  vi.mocked(getCloudflareContext).mockResolvedValue({env:{ASSETS:{fetch:assets}}} as never);
+  const read=()=>media(new Request(endpoint+'/media?id=gran&ignored=query',{headers:{cookie:'ignored',Range:'bytes='+start+'-'}}));
+  let stored=false;
+  const cache={
+    match:vi.fn(async(req:Request)=>{
+      expect(req.headers.get('cookie')).toBeNull();
+      expect(req.headers.get('range')).toBe('bytes=299996-299999');
+      if(stored)return new Response(src.slice(start),{status:206,headers:{'content-type':'video/mp4','content-range':'bytes 299996-299999/300000'}});
+    }),
+    put:vi.fn(async(req:Request,res:Response)=>{
+      expect(req.url).not.toContain('ignored');
+      expect(req.headers.get('range')).toBeNull();
+      expect(res.status).toBe(200);
+      expect((await res.arrayBuffer()).byteLength).toBe(size);
+      stored=true;
+    })
+  };
+  vi.stubGlobal('caches',{default:cache});
+  for(let i=0;i<2;i++){
+    const result=await read();
+    expect(result.status).toBe(206);
+    expect(new Uint8Array(await result.arrayBuffer())).toEqual(src.slice(start));
+  }
+  expect(cache.put).toHaveBeenCalledTimes(1);
+  expect(cache.match).toHaveBeenCalledTimes(3);
+  stored=false;
+  cache.put.mockImplementationOnce(async(_,res)=>{await res.arrayBuffer();throw Error('evicted')});
+  expect(new Uint8Array(await (await read()).arrayBuffer())).toEqual(src.slice(start));
+  expect(assets).toHaveBeenCalledTimes(4);
 });

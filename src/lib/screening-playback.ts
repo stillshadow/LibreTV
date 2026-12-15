@@ -83,7 +83,7 @@ export function bindPlayback(video:HTMLVideoElement,options:{
     timer=setTimeout(()=>{
       timer=undefined;
       if(wanted&&(video.seeking||video.readyState<3))void recover();
-    },12000);
+    },video.seeking?5000:12000);
   };
   video.addEventListener('play',()=>{wanted=true;watch()},{signal});
   video.addEventListener('playing',()=>{
@@ -94,7 +94,11 @@ export function bindPlayback(video:HTMLVideoElement,options:{
   },{signal});
   video.addEventListener('waiting',watch,{signal});
   video.addEventListener('stalled',watch,{signal});
-  video.addEventListener('seeking',watch,{signal});
+  video.addEventListener('seeking',()=>{
+    if(restoring)return;
+    if(video.currentTime>0)position=video.currentTime;
+    clear();watch();
+  },{signal});
   video.addEventListener('seeked',()=>{if(video.readyState>=3)clear()},{signal});
   video.addEventListener('error',()=>{
     if(restoring){clear();restoring=false;options.report('failed');return}
