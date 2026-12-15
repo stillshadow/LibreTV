@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { guardRequest } from '@/lib/api-guard';
+import { readAccess, verified } from '@/lib/private-access';
 import { shareFrom, validId, validPath, progressFrom, libraryRoot, readableLibraries, inLibrary } from '@/lib/pan-model';
 import { PanUpstreamError, upstream, safeFailure, haisouCode } from '@/lib/pan-upstream';
 import { filterValidShares, uniqueShares } from '@/lib/pan-validation';
@@ -11,13 +11,18 @@ export const runtime='nodejs';
 export const dynamic='force-dynamic';
 type Context={params:Promise<{action:string}>};
 function back(req:Request,error?:string){
-  const target=new URL('/?view=library',req.url);if(error)target.searchParams.set('panError',error);
+  const target=new URL('/',req.url);if(error)target.searchParams.set('panError',error);
   const response=NextResponse.redirect(target);response.headers.set('Cache-Control','private, no-store');response.headers.set('Referrer-Policy','no-referrer');return response;
 }
-function denied(req:Request){const result=guardRequest(req);result?.headers.set('Cache-Control','private, no-store');return result}
+async function denied(req:Request){
+  try{
+    return verified(req,await readAccess())?null:json({error:'请重新输入站点密码',code:'SITE_LOGIN'},401);
+  }catch{return json({error:'站点验证暂时不可用',code:'SITE_UNAVAILABLE'},503)}
+}
 export async function GET(req:Request,{params}:Context){
-  const unauthorized=denied(req);if(unauthorized)return unauthorized;
   const {action}=await params,q=new URL(req.url).searchParams;
+  const unauthorized=await denied(req);
+  if(unauthorized)return ['login','callback'].includes(action)?back(req,'请重新验证站点密码'):unauthorized;
   if(action==='state'){
     const current=session(req);
     const root=current?libraryRoot(current.account.paths):null;
@@ -34,7 +39,7 @@ export async function GET(req:Request,{params}:Context){
     if(!configured()||!code||!state||state!==expected){const res=back(req,'授权取消或状态校验失败');res.cookies.delete(STATE);return res}
     try{
       const current=await exchange(code,state),res=back(req);
-      const token=seal(current);if(token.length>3800)throw new PanUpstreamError('授权数据过长，请减少授权目录');
+      const token=seal(current,req);if(token.length>3800)throw new PanUpstreamError('授权数据过长，请减少授权目录');
       res.cookies.set(SESSION,token,{...cookieOptions,maxAge:Math.floor((current.expires-Date.now())/1000)});res.cookies.delete(STATE);return res;
     }catch(error){const res=back(req,safeFailure(error,'百度授权完成后保存会话失败，请检查站点配置'));res.cookies.delete(STATE);return res}
   }
@@ -53,14 +58,17 @@ export async function GET(req:Request,{params}:Context){
       return await streamFile(req,current,id,q.get('download')==='1');
     }
     return json({error:'未知接口'},404);
-  }catch(error){return json({error:error instanceof Error?error.message:'网盘操作失败'},502)}
+  }catch(error){return json({error:safeFailure(error,action==='history'?'观看历史读取失败':'网盘读取失败，请检查目录授权和播放权限')},502)}
 }
 export async function POST(req:Request,{params}:Context){
-  const unauthorized=denied(req);if(unauthorized)return unauthorized;
-  if(!req.headers.get('content-type')?.startsWith('application/json')||req.headers.get('sec-fetch-site')==='cross-site')return json({error:'无效请求'},403);
+  const unauthorized=await denied(req);if(unauthorized)return unauthorized;
+  if(req.headers.get('content-type')?.split(';')[0]!=='application/json'||req.headers.get('sec-fetch-site')==='cross-site'||
+     (req.headers.has('origin')&&req.headers.get('origin')!==new URL(req.url).origin))return json({error:'无效请求'},403);
   const {action}=await params;
   let body:Record<string,unknown>;
   try{const text=await req.text();if(text.length>16000)return json({error:'请求过大'},413);body=JSON.parse(text);if(!body||typeof body!=='object'||Array.isArray(body))throw Error()}catch{return json({error:'无效请求'},400)}
+  const current=session(req);if(!current)return json({error:'请先登录百度网盘'},401);
+  if(body.account!==current.account.id)return json({error:'账号已切换，请刷新页面'},409);
   if(action==='logout'){const res=json({ok:true});res.cookies.delete(SESSION);res.cookies.delete(STATE);return res}
   if(action==='search'){
     const query=typeof body.query==='string'?body.query.trim():'',page=Number(body.page||1);
@@ -77,8 +85,6 @@ export async function POST(req:Request,{params}:Context){
       return json({...result,totalPages:Math.max(1,Math.min(500,Number(data.result.pagination?.totalPages)||1))});
     }catch(error){return json({error:safeFailure(error,'海搜响应处理失败')},502)}
   }
-  const current=session(req);if(!current)return json({error:'请先登录百度网盘'},401);
-  if(body.account!==current.account.id)return json({error:'账号已切换，请刷新页面'},409);
   try{
     if(action==='create-library')return json(await createLibrary(current));
     if(action==='delete-video'){
@@ -89,6 +95,6 @@ export async function POST(req:Request,{params}:Context){
     }
     if(action==='progress'){const value=progressFrom(body);if(!value)return json({error:'观看进度无效'},400);await saveHistory(current.account.id,value);return json({ok:true})}
     if(action==='remove-history'){if(!validId(body.id))return json({error:'无效文件编号'},400);await removeHistory(current.account.id,body.id);return json({ok:true})}
-  }catch(error){return json({error:action==='delete-video'||action==='create-library'?safeFailure(error,error instanceof Error?error.message:'影视库操作失败'):'观看历史同步失败'},503)}
+  }catch(error){return json({error:action==='delete-video'||action==='create-library'?safeFailure(error,'影视库操作失败，请刷新后确认'):'观看历史同步失败'},503)}
   return json({error:'未知接口'},404);
 }

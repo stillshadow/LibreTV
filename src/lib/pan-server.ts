@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
+import { SESSION_COOKIE } from './auth';
 import { PanUpstreamError, upstream, baiduCode } from './pan-upstream';
 import { CLI_LIBRARY, baiduMedia, fileFrom, parseBaidu, validId, validPath, videoName, libraryRoot, readRoot, inLibrary, libraryChild, type PanAccount, type PanHistory } from './pan-model';
 
@@ -20,8 +21,14 @@ function key() {
   return crypto.createHash('sha256').update('yingge-pan-v1:'+process.env.PROXY_SECRET).digest();
 }
 export function accountId(uk:string) { return crypto.createHmac('sha256',key()).update('baidu:'+uk).digest('hex'); }
-export function seal(value:PanSession) {
+function siteBinding(req:Request){
+  const site=cookie(req,SESSION_COOKIE);
+  if(!site)throw Error('请先验证站点密码');
+  return Buffer.from('yingge-site:'+site);
+}
+export function seal(value:PanSession,req:Request) {
   const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key(),iv);
+  cipher.setAAD(siteBinding(req));
   const data=Buffer.concat([cipher.update(JSON.stringify(value),'utf8'),cipher.final()]);
   return Buffer.concat([iv,cipher.getAuthTag(),data]).toString('base64url');
 }
@@ -30,6 +37,7 @@ export function session(req:Request):PanSession|null {
     const raw=cookie(req,SESSION);
     if(!raw||raw.length>8192)return null;
     const bytes=Buffer.from(raw,'base64url'),cipher=crypto.createDecipheriv('aes-256-gcm',key(),bytes.subarray(0,12));
+    cipher.setAAD(siteBinding(req));
     cipher.setAuthTag(bytes.subarray(12,28));
     const value=JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)),cipher.final()]).toString('utf8')) as PanSession;
     if(!value.token||value.expires<=Date.now()||!/^[a-f0-9]{64}$/.test(value.account?.id))return null;

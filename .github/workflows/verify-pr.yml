@@ -25,3 +25,4 @@ jobs:
       - run: npm test
       - run: npm run lint
       - run: npm run cf:build
+      - run: npm run test:private

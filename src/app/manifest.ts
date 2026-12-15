@@ -2,9 +2,9 @@ import type { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: '池边影の影视小站',
-    short_name: '池边影 TV',
-    description: '多源影视聚合搜索与在线观看小站',
+    name: '影阁 · 私人影视库',
+    short_name: '影阁',
+    description: '我的百度网盘影视库与观看记录',
     start_url: '/',
     display: 'standalone',
     background_color: '#111111',

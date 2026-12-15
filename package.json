@@ -1,8 +1,8 @@
 {
   "name": "libretv",
-  "version": "2.22.2",
+  "version": "2.23.0",
   "private": true,
-  "description": "免费在线视频搜索与观看平台（Next.js 重构版）",
+  "description": "影阁 · 使用个人百度网盘和独立观看进度的私人影视库",
   "license": "AGPL-3.0-or-later",
   "scripts": {
     "dev": "next dev -p 8080",
@@ -15,6 +15,7 @@
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:private": "node scripts/check-private.mjs",
     "brand:icons": "node scripts/generate-branded-icons.mjs"
   },
   "dependencies": {

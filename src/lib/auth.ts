@@ -25,25 +25,26 @@ function getSecret(): string {
   return crypto.createHash('sha256').update(getPassword() + ':libretv::session-salt').digest('hex');
 }
 
-function hmac(payload: string): string {
-  return crypto.createHmac('sha256', getSecret()).update(payload).digest('hex');
+function hmac(payload: string, scope: string): string {
+  return crypto.createHmac('sha256', getSecret()).update(scope ? 'yingge:'+scope+':'+payload : payload).digest('hex');
 }
 
-/** 生成签名会话 token：`<expiresAtMs>.<hmac>` */
-export function signSession(): { token: string; expiresAt: number } {
+/** 私人库会话包含随机标识，签名绑定本站当前密码版本。 */
+export function signSession(scope=''): { token: string; expiresAt: number } {
   const expiresAt = Date.now() + SESSION_TTL_MS;
-  const payload = String(expiresAt);
-  return { token: `${payload}.${hmac(payload)}`, expiresAt };
+  const payload = String(expiresAt) + (scope ? '.'+crypto.randomBytes(16).toString('hex') : '');
+  return { token: payload+'.'+hmac(payload,scope), expiresAt };
 }
 
 /** 校验会话 token 的签名与有效期 */
-export function verifySession(token: string | undefined | null): boolean {
+export function verifySession(token: string | undefined | null, scope=''): boolean {
   if (!token) return false;
   const dot = token.lastIndexOf('.');
   if (dot <= 0) return false;
   const payload = token.slice(0, dot);
   const sig = token.slice(dot + 1);
-  const expected = hmac(payload);
+  if (!(scope ? /^\d{10,16}\.[a-f0-9]{32}$/ : /^\d{10,16}$/).test(payload)) return false;
+  const expected = hmac(payload,scope);
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
@@ -62,7 +63,7 @@ export function checkPassword(input: string): boolean {
 }
 
 /** 从请求 Cookie 中解析会话 */
-export function sessionFromCookieHeader(cookieHeader: string | null): boolean {
+export function sessionFromCookieHeader(cookieHeader: string | null, scope=''): boolean {
   if (!cookieHeader) return false;
   const cookies = cookieHeader.split(';');
   for (const c of cookies) {
@@ -70,7 +71,7 @@ export function sessionFromCookieHeader(cookieHeader: string | null): boolean {
     if (eq === -1) continue;
     const name = c.slice(0, eq).trim();
     if (name === SESSION_COOKIE) {
-      try{return verifySession(decodeURIComponent(c.slice(eq + 1).trim()))}catch{return false}
+      try{return verifySession(decodeURIComponent(c.slice(eq + 1).trim()),scope)}catch{return false}
     }
   }
   return false;

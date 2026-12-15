@@ -1,7 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
-import { useAuth } from './auth';
+import { announceSessionChange, recheckSession, useAuth } from './auth';
 import { ThemeToggle } from './theme';
 import { CLI_LIBRARY, inLibrary } from '@/lib/pan-model';
 import type { PanAccount, PanFile, PanHistory, PanShare } from '@/lib/pan-model';
@@ -9,15 +8,20 @@ import type { PanAccount, PanFile, PanHistory, PanShare } from '@/lib/pan-model'
 async function request<T>(action:string,body?:Record<string,unknown>,query?:Record<string,string>):Promise<T>{
   const url='/api/pan/'+action+(query?'?'+new URLSearchParams(query).toString():'');
   const res=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'}:{cache:'no-store'});
-  const result=await res.json();if(!res.ok)throw Error(result.error||'请求失败');return result as T;
+  const result=await res.json();
+  if(!res.ok){
+    if(res.status===401||res.status===409||result.code==='SITE_UNAVAILABLE')recheckSession();
+    throw Error(result.error||'请求失败');
+  }
+  return result as T;
 }
 function msg(error:unknown){return error instanceof Error?error.message:'请求失败'}
 const displayTime=(seconds:number)=>Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 const size=(bytes:number)=>!bytes?'':bytes<1048576?Math.ceil(bytes/1024)+' KiB':bytes<1073741824?(bytes/1048576).toFixed(1)+' MiB':(bytes/1073741824).toFixed(2)+' GiB';
-export function PanHome({embedded=false}:{embedded?:boolean}){
+export function PanHome(){
   const auth=useAuth();
   const [state,setState]=useState<{configured:boolean;searchConfigured:boolean;account:PanAccount|null;libraryRoot:string|null;canCreate:boolean}|null>(null);
-  const [tab,setTab]=useState<'search'|'files'|'history'>('search');
+  const [tab,setTab]=useState<'search'|'files'|'history'>('files');
   const [input,setInput]=useState(''),[keyword,setKeyword]=useState(''),[searchIn,setSearchIn]=useState('title');
   const [shares,setShares]=useState<PanShare[]>([]),[page,setPage]=useState(1),[pages,setPages]=useState(1);
   const [validation,setValidation]=useState<{checked:number;valid:number;invalid:number;unknown:number}|null>(null);
@@ -39,20 +43,29 @@ export function PanHome({embedded=false}:{embedded?:boolean}){
     const current=await request<NonNullable<typeof state>>('state');
     if(signal?.aborted||epoch!==stateEpoch.current)return;
     const next=current.account?.id||null;
-    if(accountRef.current!==next){accountRef.current=next;setDir(current.libraryRoot||'');setFilePage(1);setPlaying(null);setHistory([]);setFiles([]);setHistoryError('')}
+    if(accountRef.current!==next){
+      requestId.current++;accountRef.current=next;setDir(current.libraryRoot||'');setFilePage(1);
+      setPlaying(null);setHistory([]);setFiles([]);setHistoryError('');setFileError('');setMore(false);
+      setShares([]);setInput('');setKeyword('');setValidation(null);setSearching(false);setNotice('');setTab('files');
+    }
     else if(current.account&&!current.account.paths.some(path=>inLibrary(path,dirRef.current,true))){
       setDir(current.libraryRoot||'');setFiles([]);setFilePage(1);
     }
     setState(current);
   },[]);
   useEffect(()=>{
-    if(!auth.verified){stateEpoch.current++;requestId.current++;setSearching(false);setShares([]);setKeyword('');setInput('');setValidation(null);setNotice('');accountRef.current=null;setState(null);setPlaying(null);setFiles([]);setHistory([]);return}
     const controller=new AbortController();
-    const update=()=>void refresh(controller.signal).catch(e=>{if(!controller.signal.aborted)setNotice(msg(e))});
+    const update=()=>void refresh(controller.signal).catch(e=>{
+      if(!controller.signal.aborted){accountRef.current=null;setState(null);setPlaying(null);setFiles([]);setHistory([]);setNotice(msg(e))}
+    });
     update();window.addEventListener('focus',update);
     return()=>{controller.abort();window.removeEventListener('focus',update)};
-  },[auth.verified,refresh]);
-  useEffect(()=>{const error=new URLSearchParams(window.location.search).get('panError');if(error){setNotice(error);window.history.replaceState(null,'','/?view=library')}},[]);
+  },[refresh]);
+  useEffect(()=>{
+    const params=new URLSearchParams(window.location.search),error=params.get('panError');
+    if(error)setNotice(error.slice(0,180));
+    if(params.has('view')||params.has('legacy')||params.has('panError'))window.history.replaceState(null,'','/');
+  },[]);
   const reloadHistory=useCallback(async()=>{
     if(!account)return;
     try{const result=await request<{items:PanHistory[]}>('history',undefined,{account:account.id});if(accountRef.current===account.id){setHistory(result.items);setHistoryError('')}}
@@ -65,15 +78,15 @@ export function PanHome({embedded=false}:{embedded?:boolean}){
     setFiles([]);setMore(false);setReading(true);setFileError('');
     request<{files:PanFile[];more:boolean}>('files',undefined,{account:account.id,dir,page:String(filePage)})
       .then(result=>{if(alive&&accountRef.current===account.id){setFiles(result.files);setMore(result.more)}})
-      .catch(e=>{if(alive)setFileError(msg(e))})
+      .catch(e=>{if(alive&&accountRef.current===account.id)setFileError(msg(e))})
       .finally(()=>{if(alive)setReading(false)});
     return()=>{alive=false};
   },[account,root,tab,dir,filePage,fileReload]);
   async function search(query:string,nextPage:number){
-    const term=query.trim();if(!term)return;
+    const term=query.trim();if(!term||!account)return;
     const generation=++requestId.current;
     setSearching(true);setNotice('');setSearchFailed(false);setShares([]);setValidation(null);setKeyword(term);setTab('search');
-    try{const result=await request<{items:PanShare[];totalPages:number;validation?:{checked:number;valid:number;invalid:number;unknown:number};balanceInsufficient?:boolean}>('search',{query:term,page:nextPage,searchIn});if(generation===requestId.current){setShares(result.items);setValidation(result.validation??null);setPage(nextPage);setPages(result.totalPages);if(result.balanceInsufficient)setNotice('海搜账户余额不足，请充值后重新搜索。')}}
+    try{const result=await request<{items:PanShare[];totalPages:number;validation?:{checked:number;valid:number;invalid:number;unknown:number};balanceInsufficient?:boolean}>('search',{account:account.id,query:term,page:nextPage,searchIn});if(generation===requestId.current){setShares(result.items);setValidation(result.validation??null);setPage(nextPage);setPages(result.totalPages);if(result.balanceInsufficient)setNotice('搜索服务暂时不可用。')}}
     catch(e){if(generation===requestId.current){setSearchFailed(true);setNotice(msg(e))}}
     finally{if(generation===requestId.current)setSearching(false)}
   }
@@ -103,11 +116,11 @@ export function PanHome({embedded=false}:{embedded?:boolean}){
     setNotice('');
   }
   async function logout(){
+    if(!account)return;
+    player.current?.pause();
     await persist(true);
-    stateEpoch.current++;accountRef.current=null;
-    setPlaying(null);setFiles([]);setHistory([]);setHistoryError('');
-    setState(previous=>previous?{...previous,account:null,libraryRoot:null,canCreate:false}:null);
-    try{await request('logout',{});await refresh()}catch(e){setNotice(msg(e))}
+    if(accountRef.current!==account.id)return;
+    try{await request('logout',{account:account.id});announceSessionChange();recheckSession()}catch(e){setNotice(msg(e))}
   }
   function openFolder(path:string){setFiles([]);setMore(false);setFileError('');setDir(path);setFilePage(1)}
   async function createLibrary(){
@@ -129,30 +142,40 @@ export function PanHome({embedded=false}:{embedded?:boolean}){
   }
   const goFiles=()=>{setNotice('');setFileReload(n=>n+1);setTab('files')};
   const logged=Boolean(auth.verified&&account);
+  if(!account)return <main className="library-gate">
+    <section className="library-access card">
+      <h1>我的影视库</h1>
+      {notice&&<p className="text-warning break-words text-sm" role="alert">{notice}</p>}
+      {!state?notice?<button className="btn-primary" onClick={recheckSession}>重新连接</button>:<p role="status">正在检查网盘登录状态…</p>
+      :state.configured?<><p className="text-muted text-sm">用自己的百度网盘登录。影片和观看记录按账号分开保存。</p>
+        <button className="btn-primary w-full" onClick={()=>window.location.assign('/api/pan/login')}>登录百度网盘</button></>
+      :<p>网盘授权暂不可用，请联系站点主人。</p>}
+      <button className="btn-ghost" onClick={()=>void auth.logout()}>退出站点</button>
+    </section>
+  </main>;
   return <div className="min-h-screen bg-page text-content">
     <header className="border-b border-line sticky top-0 z-20 bg-surface/95 backdrop-blur">
       <div className="max-w-6xl mx-auto px-4 py-3 flex items-center gap-3 flex-wrap">
-        {!embedded&&<Link className="btn-ghost" href="/">返回放映厅</Link>}
-        <span className="text-xl font-semibold">私人影视库</span>
+        <span className="text-xl font-semibold">影阁</span>
         <div className="flex-1"/>
-        <Link className="btn-ghost" href="/?legacy=1">旧版影视</Link><ThemeToggle/>
-        {!auth.verified?<button className="btn-primary" onClick={auth.openLogin}>站点登录</button>:account?<><span className="text-sm text-muted">{account.name} · {account.membership===2?'超级会员':account.membership===1?'会员':'普通账号'}</span><button className="btn-ghost" onClick={()=>void logout()}>切换 / 退出账号</button></>:<button className="btn-primary" onClick={()=>{if(!state?.configured){setNotice('管理员需先配置百度网盘开放平台');return}window.location.assign('/api/pan/login')}}>登录百度网盘</button>}
+        <ThemeToggle/>
+        <span className="text-sm text-muted truncate max-w-[42vw]">{account.name}</span>
+        <button className="btn-ghost" onClick={()=>void logout()}>切换网盘</button>
+        <button className="btn-ghost" onClick={async()=>{player.current?.pause();await persist(true);await auth.logout()}}>退出站点</button>
       </div>
     </header>
     <main className="max-w-6xl mx-auto px-4 py-8 space-y-6">
-      <section className="text-center py-6 space-y-3">
-        <p className="text-muted text-sm">网盘文件和观看历史不会加入公开片单。</p>
+      <nav className="flex flex-wrap gap-2 border-b border-line pb-3" aria-label="私人影视库">
+        {([['files','我的影视库'],['history','观看历史'],['search','找资源']] as const).map(([id,label])=>
+          (id!=='search'||state?.searchConfigured)&&<button key={id} aria-pressed={tab===id} className={tab===id?'btn-primary':'btn-ghost'} onClick={()=>{setNotice('');setTab(id);if(id==='history')void reloadHistory()}}>{label}</button>)}
+      </nav>
+      {tab==='search'&&<section className="text-center space-y-3">
         <form className="flex gap-2 max-w-3xl mx-auto flex-wrap" onSubmit={e=>{e.preventDefault();void search(input,1)}}>
-          <input className="input flex-1 min-w-0" placeholder="搜索百度网盘资源" value={input} maxLength={100} onChange={e=>setInput(e.target.value)}/>
-          <select className="input" value={searchIn} onChange={e=>setSearchIn(e.target.value)}><option value="title">标题</option><option value="files">文件</option></select>
+          <input className="input flex-1 min-w-0 basis-48" aria-label="搜索百度网盘资源" placeholder="搜索百度网盘资源" value={input} maxLength={100} onChange={e=>setInput(e.target.value)}/>
+          <select className="input" aria-label="搜索范围" value={searchIn} onChange={e=>setSearchIn(e.target.value)}><option value="title">标题</option><option value="files">文件</option></select>
           <button className="btn-primary" disabled={!auth.verified||searching||!input.trim()}>搜索</button>
         </form>
-        {auth.verified&&state&&!state.searchConfigured&&<p className="text-warning text-sm">海搜尚未配置，管理员需设置 HAISOU_API_KEY。</p>}
-        {auth.verified&&state&&!state.configured&&<p className="text-warning text-sm">百度网盘授权尚未配置。</p>}
-      </section>
-      <nav className="flex flex-wrap gap-2 border-b border-line pb-3">
-        {([['search','搜索结果'],['files','我的影视库'],['history','观看历史']] as const).map(([id,label])=><button key={id} className={tab===id?'btn-primary':'btn-ghost'} onClick={()=>{setNotice('');setTab(id);if(id==='history')void reloadHistory()}}>{label}</button>)}
-      </nav>
+      </section>}
       {notice&&<p role="status" className="text-sm rounded-lg bg-chip p-3 text-warning">{notice}</p>}
       {historyError&&<p role="status" className="text-sm text-warning">观看记录未同步：{historyError}</p>}
       {playing&&logged&&playing.account===account?.id&&<section className="card p-3 space-y-3">

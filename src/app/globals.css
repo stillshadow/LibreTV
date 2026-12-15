@@ -2,6 +2,32 @@
 @tailwind components;
 @tailwind utilities;
 
+.library-gate {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: radial-gradient(ellipse at top, rgb(var(--c-accent) / .09), transparent 62%), rgb(var(--c-page));
+  color: rgb(var(--c-content));
+}
+.library-gate .library-access {
+  width: min(100%, 396px);
+  padding: clamp(22px, 5vw, 36px);
+  display: grid;
+  gap: 20px;
+  text-align: center;
+  border-radius: 22px;
+  box-shadow: 0 16px 56px rgb(0 0 0 / .08);
+}
+.library-access h1 {font-size: 23px; font-weight: 650; line-height: 1.25}
+.library-access p {line-height: 1.7}
+.library-access :is(.btn-primary,.input) {min-height: 44px; font-size: 16px}
+.library-mark {
+  display:grid;place-items:center;width:52px;height:52px;border-radius:15px;margin:auto;
+  background:rgb(var(--c-accent));color:rgb(var(--c-on-accent))
+}
+.library-mark svg {width:30px;height:30px}
+
 /*
  * 语义化配色（RGB 三元组，供 Tailwind 以 <alpha-value> 注入透明度）：
  * 深色主题沿用旧版 LibreTV 配色；浅色主题为对应的白底变体。

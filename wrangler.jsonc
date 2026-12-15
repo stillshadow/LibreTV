@@ -6,6 +6,9 @@
   "compatibility_flags": ["nodejs_compat"],
   "upload_source_maps": true,
   "vars": {
+    "YINGGE_ACCESS_D1": "1",
+    "YINGGE_OWNER_FINGERPRINT": "bd46042b32aaec80722a92a4ddab4c1da84bfd1551c8c0ebb5730a8e0c43fb97",
+    "YINGGE_OWNER_ORIGIN": "https://tv.stillshadow.com",
     "COOKIE_SECURE": "true",
     "REQUEST_TIMEOUT": "8000",
     "SEARCH_MAX_PAGES": "1",
@@ -13,7 +16,7 @@
     "DEBUG": "false"
   },
   "secrets": {
-    "required": ["PASSWORD", "PROXY_SECRET", "DEFAULT_SOURCES"]
+    "required": ["PASSWORD", "PROXY_SECRET", "BAIDU_APP_KEY", "BAIDU_APP_SECRET"]
   },
   "assets": {
     "directory": ".open-next/assets",

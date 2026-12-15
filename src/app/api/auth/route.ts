@@ -1,70 +1,57 @@
-import { NextResponse } from 'next/server';
-import { SESSION_COOKIE, checkRateLimit, sessionFromCookieHeader, signSession, checkPassword, clearRateLimit, isPasswordConfigured } from '@/lib/auth';
+import { SESSION_COOKIE, checkRateLimit, signSession, clearRateLimit } from '@/lib/auth';
+import { SESSION, STATE, json } from '@/lib/pan-server';
+import { accepts, hasPassword, readAccess, sessionScope, verified } from '@/lib/private-access';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+function cookieOptions(req: Request) {
+  const secure = process.env.COOKIE_SECURE === 'true' || (process.env.COOKIE_SECURE !== 'false' &&
+    (new URL(req.url).protocol === 'https:' || req.headers.get('x-forwarded-proto')?.split(',')[0].trim() === 'https'));
+  return {httpOnly:true, secure, sameSite:'lax' as const, path:'/'};
+}
+function clearPan(req: Request) {
+  const response=json({success:true});
+  for(const name of [SESSION,STATE]) response.cookies.set(name,'',{...cookieOptions(req),maxAge:0});
+  return response;
+}
+function external(req: Request) {
+  const origin = req.headers.get('origin');
+  return (origin && origin !== new URL(req.url).origin) || req.headers.get('sec-fetch-site') === 'cross-site';
+}
 
 export async function POST(req: Request) {
-  if (!isPasswordConfigured()) {
-    return NextResponse.json(
-      { success: false, error: '服务器未设置 PASSWORD 环境变量，请联系管理员配置' },
-      { status: 503 }
-    );
-  }
-
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('x-real-ip') || 'unknown';
-  if (!checkRateLimit(ip)) {
-    return NextResponse.json(
-      { success: false, error: '尝试次数过多，请 10 分钟后再试' },
-      { status: 429 }
-    );
-  }
-
-  let password = '';
+  if (external(req) || req.headers.get('content-type')?.split(';')[0] !== 'application/json') return json({error:'无效请求'},403);
+  const ip = req.headers.get('cf-connecting-ip') || req.headers.get('x-real-ip') || 'unknown';
+  if (!checkRateLimit(ip)) return json({error:'尝试次数过多，请 10 分钟后再试'},429);
+  let password: unknown;
   try {
-    const body = (await req.json()) as { password?: string };
-    password = String(body.password ?? '');
-  } catch {
-    return NextResponse.json({ success: false, error: '请求格式错误' }, { status: 400 });
-  }
-
-  if (!checkPassword(password)) {
-    return NextResponse.json({ success: false, error: '密码错误' }, { status: 401 });
-  }
-
-  clearRateLimit(ip);
-  const { token, expiresAt } = signSession();
-  const res = NextResponse.json({ success: true });
-  // Cookie Secure 策略：COOKIE_SECURE 环境变量显式覆盖；否则按 x-forwarded-proto 推导。
-  // 不能依赖 req.url——Next.js Route Handler 中它是内部转发地址，并非用户侧的原始协议。
-  const secure = process.env.COOKIE_SECURE === 'true'
-    ? true
-    : process.env.COOKIE_SECURE === 'false'
-      ? false
-      : (req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() ?? 'http') === 'https';
-  res.cookies.set(SESSION_COOKIE, token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure,
-    maxAge: Math.floor((expiresAt - Date.now()) / 1000),
-    path: '/',
-  });
-  if (!sessionFromCookieHeader(req.headers.get('cookie'))) {
-    res.cookies.set('yingge_pan','',{httpOnly:true,secure:true,sameSite:'lax',maxAge:0,path:'/'});
-    res.cookies.set('yingge_oauth_state','',{httpOnly:true,secure:true,sameSite:'lax',maxAge:0,path:'/'});
-  }
-  return res;
+    if (Number(req.headers.get('content-length')) > 4096) throw Error();
+    const text = await req.text();
+    if (text.length > 4096) throw Error();
+    password = JSON.parse(text)?.password;
+    if(typeof password !== 'string' || password.length > 1024) throw Error();
+  } catch { return json({error:'请求格式错误'},400); }
+  try {
+    const access = await readAccess();
+    if (!hasPassword(access)) return json({error:'站点尚未设置访问密码'},503);
+    if (!await accepts(access, password)) return json({error:'站点密码错误'},401);
+    clearRateLimit(ip);
+    const {token,expiresAt} = signSession(sessionScope(access));
+    const res = clearPan(req);
+    res.cookies.set(SESSION_COOKIE,token,{...cookieOptions(req),maxAge:Math.floor((expiresAt-Date.now())/1000)});
+    return res;
+  } catch { return json({error:'暂时无法验证站点密码'},503); }
 }
 
-/** GET：查询当前会话状态 */
 export async function GET(req: Request) {
-  const verified = sessionFromCookieHeader(req.headers.get('cookie'));
-  return NextResponse.json({ success: true, verified });
+  try { return json({success:true,verified:verified(req,await readAccess())}); }
+  catch { return json({error:'站点验证暂时不可用'},503); }
 }
 
-/** DELETE：登出 */
-export async function DELETE() {
-  const res = NextResponse.json({ success: true });
-  res.cookies.set(SESSION_COOKIE, '', { httpOnly: true, maxAge: 0, path: '/' });
-  for(const name of ['yingge_pan','yingge_oauth_state'])res.cookies.set(name,'',{httpOnly:true,secure:true,sameSite:'lax',maxAge:0,path:'/'});
+export async function DELETE(req: Request) {
+  if (external(req)) return json({error:'无效请求'},403);
+  const res=clearPan(req);
+  res.cookies.set(SESSION_COOKIE,'',{...cookieOptions(req),maxAge:0});
   return res;
 }
