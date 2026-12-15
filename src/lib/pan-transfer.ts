@@ -130,7 +130,13 @@ export async function transfer(session:PanSession,body:Body){
 export async function runner(token:string,body:Body){
   if(!validKey(token))return null;
   const db=await database(),device=hash(token),scope=sessionScope(await readAccess());
-  const row=await db.prepare('SELECT * FROM yingge_runner WHERE device=? AND scope=?').bind(device,scope).first<Row>();
+  // Before the first authenticated visit the pairing table does not exist.
+  // An unpaired poll must not create tables or look like an outage.
+  const row=await db.prepare('SELECT * FROM yingge_runner WHERE device=? AND scope=?').bind(device,scope).first<Row>()
+    .catch(error=>{
+      if(/no such table: (?:main\.)?yingge_runner\b/i.test(String(error)))return null;
+      throw error;
+    });
   if(!row)return null;
   if(body.op==='claim'){
     if(row.expires&&row.expires<=now()){

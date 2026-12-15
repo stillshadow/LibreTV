@@ -71,6 +71,9 @@ try {
   assert.notEqual(siteA,siteB);
   const a=identity('9007199254740992',siteA),b=identity('9007199254740993',siteB);
   assert.equal((await post('/api/pan/transfer',{op:'status',account:a.id},b.cookie)).status,409);
+  const coldRunner=await call('/api/runner',{method:'POST',body:JSON.stringify({op:'claim'}),
+    headers:{authorization:'Bearer '+'a'.repeat(64),'content-type':'application/json'}});
+  assert.equal(coldRunner.status,403,'unpaired before anyone has opened search');
   const deviceState=await post('/api/pan/transfer',{op:'status',account:a.id},a.cookie);
   assert.equal(deviceState.status,200);
   assert.equal((await deviceState.json()).paired,false);
