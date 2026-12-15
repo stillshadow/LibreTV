@@ -87,6 +87,24 @@ it('only returns sanitized selections to the requesting account',async()=>{
   expect(await transfer(current,{op:'poll',job})).toEqual({phase:'choose',more:true,items:[item]});
   await expect(transfer(other,{op:'poll',job})).rejects.toThrow();
 });
+it('uses Worker-compatible cipher inputs for the job and Chinese episode names',async()=>{
+  await pair();
+  // Node accepts strings without an encoding. Workers require one or a byte buffer.
+  const sample=crypto.createCipheriv('aes-256-gcm',Buffer.alloc(32),Buffer.alloc(12));
+  const update=vi.spyOn(Object.getPrototypeOf(sample),'update');
+  try{
+    const {job,task}=await submit();
+    expect(task.dest.startsWith(CLI_LIBRARY+'/影阁-')).toBe(true);
+    const episode={...item,name:'第一集.mp4',path:'/第一集.mp4'};
+    await runner(token,{op:'finish',phase:'choose',job,items:[episode]});
+    expect(await transfer(current,{op:'poll',job})).toMatchObject({phase:'choose',items:[episode]});
+    expect(update.mock.calls).toHaveLength(2);
+    for(const [data,encoding] of update.mock.calls){
+      if(typeof data==='string')expect(encoding).toBe('utf8');
+      else expect(ArrayBuffer.isView(data)).toBe(true);
+    }
+  }finally{update.mockRestore()}
+});
 it.runIf(!!process.env.YINGGE_FIXTURE_MP4)('reassembles a local MP4 through private ranged media requests after simulated transfer',async()=>{
   const clip=readFileSync(process.env.YINGGE_FIXTURE_MP4!);
   expect(clip.toString('ascii',4,8)).toBe('ftyp');

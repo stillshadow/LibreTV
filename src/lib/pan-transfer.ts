@@ -32,7 +32,7 @@ function key(){
 function wrap(job:string,body:unknown){
   const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key(),iv);
   cipher.setAAD(Buffer.from(job));
-  const data=Buffer.concat([cipher.update(JSON.stringify(body)),cipher.final()]);
+  const data=Buffer.concat([cipher.update(JSON.stringify(body),'utf8'),cipher.final()]);
   return Buffer.concat([iv,cipher.getAuthTag(),data]).toString('base64url');
 }
 function unwrap<T>(job:string,text:string):T{

@@ -76,7 +76,7 @@ export async function POST(req:Request,{params}:Context){
       if(body.op==='unlink')response.cookies.delete(TRANSFER_PROOF);
       return response;
     }
-    catch(error){return json({error:safeFailure(error,'无法连接转存服务，请检查目录和配对状态。')},502)}
+    catch(error){return json({error:safeFailure(error,'影阁暂时无法处理转存请求，请稍后重试。')},502)}
   }
   if(action==='library-search'){
     const query=typeof body.query==='string'?body.query.trim():'';
