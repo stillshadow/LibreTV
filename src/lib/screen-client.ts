@@ -38,6 +38,10 @@ export async function lines(viewer:string,film:Film,signal:AbortSignal):Promise<
 const cache=new Map<string,{value:Sample;until:number}>();
 const active=new Map<string,Promise<Sample>>();
 const probeKey=(viewer:string,film:Film,item:Option)=>[viewer,film.key,item.line.key,item.episode.key].join('\0');
+export function invalidateSamples(viewer:string,film?:Film){
+  const prefix=viewer+'\0'+(film?film.key+'\0':'');
+  for(const key of cache.keys())if(key.startsWith(prefix))cache.delete(key);
+}
 export function cacheSample(viewer:string,film:Film,item:Option,value:Sample){
   if(cache.size>=600)cache.delete(cache.keys().next().value!);
   const key=probeKey(viewer,film,item);

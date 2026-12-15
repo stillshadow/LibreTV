@@ -90,6 +90,8 @@ try {
   const ticket=film.lines[0].episodes[0].ticket;
   const sample=await screen(a,{action:'measure',viewer,ticket});
   assert.equal(sample.measured,true);assert.equal(sample.width,3840);assert.equal(sample.height,1714);
+  const encrypted=await screen(a,{action:'measure',viewer,ticket:film.lines[0].episodes[1].ticket});
+  assert.equal(encrypted.measured,true);assert.equal(encrypted.width,3840);assert.equal(encrypted.height,1714);
   const target='/api/media?t='+ticket;
   assert.equal((await get(target,'')).status,401);
   assert.equal((await get(target,b)).status,403);
@@ -107,6 +109,9 @@ try {
   assert.equal((await get(film.poster,a)).headers.get('content-type'),'image/png');
   const stats=await check({action:'audit',id:source,revision,query:'家庭样片'});
   assert.equal(stats.uhd,1);assert(!JSON.stringify(stats).includes('家庭样片'));
+  const ranking=await check({action:'audit',id:source,revision,query:''});
+  assert.equal(ranking.uhd,1);
+  assert.equal((await view(a)).sources[0].id,source);
   const {key,title,type,year,id}=film;
   const video={key,title,type,year,id,source,episode:'ep1',line:film.lines[0].key,label:'第01集',time:88,duration:4500};
   const update={action:'write',viewer,key:'play:'+key,value:video,rev:0};

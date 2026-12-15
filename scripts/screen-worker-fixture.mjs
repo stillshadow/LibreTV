@@ -1,5 +1,6 @@
 // Only used by the local Worker tests. A real network call is a test failure.
 import app from '../.open-next/worker.js';
+import {createCipheriv} from 'node:crypto';
 const sample=new Uint8Array([0x1a,0x45,0xdf,0xa3,0x80,0xe0,0x88,0xb0,0x82,0x0f,0,0xba,0x82,0x06,0xb2]);
 const playlist=text=>new Response('#EXTM3U\n'+text+'\n',{headers:{'Content-Type':'application/vnd.apple.mpegurl'}});
 globalThis.fetch=async(input,init)=>{
@@ -12,7 +13,14 @@ globalThis.fetch=async(input,init)=>{
     return Response.json({list:[{vod_id:'123',vod_name:'家庭样片',vod_year:'2026',type_name:'动画',
       vod_pic:'https://example.com/poster.png',
       vod_play_from:'网页$$$自适应$$$高清$$$重复',
-      vod_play_url:'正片$https://example.com/share/page$$$第01集$https://example.com/main.m3u8?key=secret#第02集$https://example.com/next.webm$$$第1集$https://example.com/movie.webm$$$第1集$https://example.com/movie.webm'}]});
+      vod_play_url:'正片$https://example.com/share/page$$$第01集$https://example.com/main.m3u8?key=secret#第02集$https://example.com/encrypted.m3u8$$$第1集$https://example.com/movie.webm$$$第1集$https://example.com/movie.webm'}]});
+  }
+  if(url.pathname==='/encrypted.m3u8')return playlist('#EXT-X-MEDIA-SEQUENCE:258\n#EXT-X-KEY:METHOD=AES-128,URI="identity"\n#EXTINF:10,\nsegment.ts\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:10,\npart.ts\n#EXT-X-ENDLIST');
+  if(url.pathname==='/identity')return new Response(new Uint8Array(16).fill(25));
+  if(url.pathname==='/segment.ts'){
+    const iv=new Uint8Array(16);iv[14]=1;iv[15]=2;
+    const cipher=createCipheriv('aes-128-cbc',new Uint8Array(16).fill(25),iv);
+    return new Response(Buffer.concat([cipher.update(sample),cipher.final()]));
   }
   if(url.pathname==='/main.m3u8')return playlist('#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=3840x1714\nhd.m3u8');
   if(url.pathname==='/hd.m3u8')return playlist('#EXT-X-MAP:URI="init.webm"\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\npart.ts\n#EXT-X-ENDLIST');

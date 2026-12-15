@@ -1,7 +1,8 @@
 import { fetchWithSafeRedirects } from './fetch-utils';
 import { isValidProxyUrl } from './ssrf';
 import { wrap, unwrap } from './pan-seal';
-import { parseMp4VideoResolution, parseTsVideoResolution } from './codec-parse';
+import { decryptAes128CbcPrefix, parseMp4VideoResolution, parseTsVideoResolution } from './codec-parse';
+import { hlsPrefix } from './screen-hls';
 import { type Picture, type Sample } from './screen';
 
 export const mediaURL=(value:string,base?:string)=>{
@@ -49,7 +50,8 @@ export function upstream(url:string,signal:AbortSignal,range?:string){
   const safe=mediaURL(url);
   if(!safe)throw Error('无效地址');
   return fetchWithSafeRedirects(safe,{
-    signal,cache:'no-store',headers:{'Accept':'*/*',...(range?{Range:range}:{})}
+    signal,cache:'no-store',headers:{'Accept':'*/*','User-Agent':'YingGe/'+(process.env.APP_VERSION||'dev')+' (+https://tv.stillshadow.com/)',
+      ...(range?{Range:range}:{})}
   },{headerTimeoutMs:9000});
 }
 export function isManifest(url:string,res:Response){
@@ -131,32 +133,60 @@ export function afterMdat(bytes:Uint8Array){
 export async function measure(url:string,signal:AbortSignal):Promise<Sample>{
   const start=Date.now();
   const result:Sample={};
+  const problem=(reason:NonNullable<Sample['problem']>)=>({...result,latency:Date.now()-start,failed:!result.declared,problem:reason});
   try{
-    let next=url,part=false;
-    for(let hop=0;hop<4;hop++){
-      const isFile=part||/\.(?:mov|mp4|webm|m4v|mkv)(?:\?|$)/i.test(next);
-      const {res,finalUrl}=await upstream(next,signal,isFile?'bytes=0-196607':undefined);
-      if(!res.ok||/text\/html|application\/json/i.test(res.headers.get('content-type')||''))throw Error();
-      if(!part&&(isManifest(finalUrl,res)||isManifest(next,res))){
+    let next=url,part:ReturnType<typeof hlsPrefix>|undefined;
+    for(let hop=0;hop<5;hop++){
+      const isFile=/\.(?:mov|mp4|webm|m4v|mkv)(?:\?|$)/i.test(next);
+      const range=part?part.range:isFile?'bytes=0-196607':undefined;
+      let response=await upstream(next,signal,range);
+      if(response.res.status===416&&isFile&&!part){
+        void response.res.body?.cancel();
+        response=await upstream(next,signal);
+      }
+      const {res,finalUrl}=response;
+      if(!res.ok){
+        void res.body?.cancel();
+        return problem(res.status===403||res.status===401?'denied':res.status===429?'limited':
+          res.status===404||res.status===410?'missing':res.status===416?'range':'server');
+      }
+      if(/text\/html|application\/json/i.test(res.headers.get('content-type')||'')){
+        void res.body?.cancel();
+        return problem('format');
+      }
+      if(!part&&(result.hls||isManifest(finalUrl,res)||isManifest(next,res))){
         result.hls=true;
         const text=await textBody(res);
+        if(!text.trimStart().startsWith('#EXTM3U'))return problem('format');
         const variant=variantInfo(text,finalUrl)[0];
         if(variant){
           Object.assign(result,{declared:variant.declared,bitrate:variant.bitrate,codec:variant.codec});
           next=variant.url;continue;
         }
-        const init=text.match(/^#EXT-X-MAP:.*?URI="([^"]+)"/m)?.[1];
-        const uri=init||playlist(text).find(row=>row.trim()&&!row.trim().startsWith('#'))?.trim();
-        next=mediaURL(uri||'',finalUrl);if(!next)throw Error();
-        part=true;continue;
+        part=hlsPrefix(playlist(text));
+        if(part.unsupported)return {...result,latency:Date.now()-start,problem:'unsupported'};
+        if(part.cipher)part.cipher.uri=mediaURL(part.cipher.uri,finalUrl);
+        next=mediaURL(part.path,finalUrl);if(!next)return problem('format');
+        continue;
       }
       const arrival=Date.now();
-      const bytes=await readBytes(res,196608,true);
+      if(part?.range&&!part.range.startsWith('bytes=0-')&&res.status!==206){
+        void res.body?.cancel();return problem('range');
+      }
+      let bytes=await readBytes(res,196608,true);
       const elapsed=Date.now()-arrival;
-      if(!bytes.length)throw Error();
+      if(!bytes.length)return problem('format');
       result.latency=arrival-start;
       result.sampled=true;
       if(bytes.length>=65536&&elapsed>=15)result.speed=Math.floor(bytes.length*8000/elapsed);
+      if(part?.cipher){
+        const {uri,iv}=part.cipher;
+        if(!uri)return problem('unsupported');
+        const key=await readBytes((await upstream(uri,signal)).res,16);
+        if(key.length!==16)return problem('format');
+        try{bytes=new Uint8Array(decryptAes128CbcPrefix(bytes,key,iv))}finally{key.fill(0)}
+        result.latency=Date.now()-start;
+      }
       let size=inspectBytes(bytes);
       const moov=!part&&!size&&res.status===206?afterMdat(bytes):undefined;
       if(moov){
@@ -164,15 +194,16 @@ export async function measure(url:string,signal:AbortSignal):Promise<Sample>{
         if(suffix.res.status===206)size=inspectBytes(await readBytes(suffix.res,262144,true));
         else void suffix.res.body?.cancel();
       }
-      if(size)Object.assign(result,size,{measured:true});
+      if(size&&size.width>=64&&size.height>=64&&size.width<=16384&&size.height<=16384)Object.assign(result,size,{measured:true});
+      else result.problem='unsupported';
       return result;
     }
   }catch{
     // A timed-out or protected sample is inconclusive. Do not permanently
     // discard the line; the actual player's decoded dimensions take precedence.
-    return {...result,latency:Date.now()-start,failed:!result.declared};
+    return problem(signal.aborted?'timeout':'network');
   }
-  return {...result,failed:true};
+  return problem('format');
 }
 
 export function rewrite(text:string,base:string,session:string,until:number){

@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-import {Diary,lines} from './screen-client';
+import {cacheSample,Diary,invalidateSamples,lines,sample} from './screen-client';
 import {filmKey,type Entry,type Film} from './screen';
 vi.mock('@/components/auth',()=>({recheckSession:vi.fn()}));
 const viewer='viewer-a',key='query:电影';
@@ -70,6 +70,17 @@ describe('CMS detail lookups',()=>{
   const film:Film={title:'山谷',year:'',type:'',source:'source',id:'one',key:filmKey('山谷','','')};
   const items=[{key:'a',source:'x',name:'线路',episodes:[{key:'main',name:'正片',ticket:'link'}]}];
   const detailed={...film,year:'2020',type:'电影',key:filmKey('山谷','2020','电影'),lines:items};
+  it('refreshes a stale line on demand and retains the samples of other members',async()=>{
+    const o={line:items[0],episode:items[0].episodes[0]};
+    const signal=new AbortController().signal;
+    cacheSample(viewer,film,o,{failed:true});
+    cacheSample('b',film,o,{measured:true,width:1920,height:1080});
+    invalidateSamples(viewer,film);
+    send.mockResolvedValueOnce(reply({measured:true,width:3840,height:2160}));
+    expect((await sample(viewer,film,o,signal)).width).toBe(3840);
+    expect((await sample('b',film,o,signal)).width).toBe(1920);
+    expect(send).toHaveBeenCalledOnce();
+  });
   it('accepts a known record where only the detail endpoint supplied the year',async()=>{
     send.mockResolvedValueOnce(reply({films:[detailed]}));
     expect(await lines(viewer,{...film},new AbortController().signal)).toEqual(items);

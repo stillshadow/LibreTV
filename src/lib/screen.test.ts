@@ -5,6 +5,10 @@ import {afterMdat,issue,mediaURL,openTicket,rewrite,variantInfo,webmSize} from '
 import {badge,cleanTitle,episodeKey,filmKey,groupFilms,optionsFor,score,tier,type Option} from './screen';
 import {validateEntry} from './screen-member';
 import {subKeyPrefix} from './source-key';
+import {hlsPrefix} from './screen-hls';
+import {rankProviders} from './screen-audit';
+import {distribute,defaults} from './screen';
+import {movies,openFilmLines} from './screen-open';
 
 beforeEach(()=>{vi.stubEnv('PROXY_SECRET','test-only');vi.stubEnv('DEFAULT_SOURCES','');vi.stubEnv('DEFAULT_SUBSCRIPTIONS','')});
 afterEach(()=>vi.unstubAllEnvs());
@@ -58,6 +62,43 @@ describe('multi-source matching',()=>{
   });
 });
 describe('stream evidence and rendering',()=>{
+  it('prefers recent verified sources without hiding any configured provider or persisting personal searches',()=>{
+    const list=['plain','slow','old','hd','ultra'].map(id=>({id,name:id,kind:'cms' as const}));
+    const now=Date.now();
+    const empty={checked:3,measured:0,hd:0,qhd:0,uhd:0,at:now};
+    const order=rankProviders(list,[
+      {...empty,id:'old',measured:3,hd:3,qhd:3,uhd:3,at:now-8*86400000},
+      {...empty,id:'slow'},{...empty,id:'hd',measured:2,hd:2},
+      {...empty,id:'ultra',measured:3,hd:3,qhd:1,uhd:1}
+    ],now);
+    expect(order.map(s=>s.id)).toEqual(['ultra','hd','plain','old','slow']);
+    const incoming=['slow','hd','hd','hd','hd','ultra'].map(source=>({...film,source}));
+    expect(distribute(incoming,order).map(f=>f.source)).toEqual(['ultra','hd','hd','hd','slow','hd']);
+  });
+  it('uses the key and sequence for the sampled segment only, respecting a later rotation',()=>{
+    const info=hlsPrefix(['#EXT-X-MEDIA-SEQUENCE:4294967297','#EXT-X-KEY:METHOD=AES-128,URI="identity"','a.ts',
+      '#EXT-X-KEY:METHOD=NONE','b.ts']);
+    expect(info.cipher?.uri).toEqual('identity');
+    expect(info.cipher?.iv.toString('hex')).toEqual('00000000000000000000000100000001');
+    expect(hlsPrefix(['#EXT-X-KEY:METHOD=AES-128,URI="k",IV=0x1','a.ts']).cipher?.iv[15]).toBe(1);
+    expect(hlsPrefix(['#EXT-X-KEY:METHOD=SAMPLE-AES,URI="k"','a.ts']).unsupported).toBe(true);
+    expect(hlsPrefix(['#EXT-X-KEY:METHOD=AES-128,KEYFORMAT="other",URI="k"','a.ts']).unsupported).toBe(true);
+  });
+  it('limits fMP4 initialization slices and rejects malformed offsets',()=>{
+    expect(hlsPrefix(['#EXT-X-MAP:URI="a.mp4",BYTERANGE="32@15"','a.ts'])).toMatchObject({path:'a.mp4',range:'bytes=15-46'});
+    expect(hlsPrefix(['#EXT-X-BYTERANGE:400000@32','a.ts']).range).toBe('bytes=32-196639');
+    expect(()=>hlsPrefix(['#EXT-X-BYTERANGE:0@5','a.ts'])).toThrow();
+    expect(()=>hlsPrefix(['#EXTM3U','#EXT-X-ENDLIST'])).toThrow();
+  });
+  it('maps the open films to playable alternatives without preassigning a resolution',()=>{
+    expect(new Set(movies.map(m=>m.id)).size).toBe(movies.length);
+    for(const movie of movies){
+      const streams=openFilmLines(movie);
+      expect(streams.some(row=>row[1].endsWith('.mp4'))).toBe(true);
+      expect(streams.every(row=>!!mediaURL(row[1]))).toBe(true);
+      expect(streams.some(row=>/4K|1080P|720P|2K/i.test(row[0]))).toBe(false);
+    }
+  });
   it('does not infer dimensions from bandwidth or names, preserves cinema crop',()=>{
     expect(variantInfo('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=20000000\n4k.m3u8',url)[0].declared).toBeUndefined();
     expect(tier({width:3840,height:1714})).toBe(2160);
@@ -77,6 +118,9 @@ describe('stream evidence and rendering',()=>{
     expect(score(slow,'auto')).toBeLessThan(score(hd,'auto'));
     expect(score({...slow,bad:true},'quality')).toBeLessThan(score(hd,'quality'));
     expect(score({...item,sample:{declared:{width:3840,height:2160}}},'auto')).toBeLessThan(score(hd,'auto'));
+    expect(defaults.preference).toBe('quality');
+    const listed={...item,sample:{declared:{width:3840,height:2160},bitrate:18000000,sampled:true}};
+    expect(score(listed,'quality')).toBeLessThan(score(hd,'quality'));
   });
   it('rewrites variants, alternate audio, map and key URIs and binds all descendants to the same login and expiry',()=>{
     const until=Date.now()+60000;

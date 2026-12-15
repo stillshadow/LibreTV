@@ -1,11 +1,17 @@
 影阁 · 开放电影
 
-以下影片及原作画面属于各自的创作者。本站仅提供在线观看入口。影片按原有署名与许可使用，未修改影片内容。封面来自各项目页面，转码版本来自 Wikimedia Commons 或 Mux 的公开 HLS 示例。
+以下影片及原作画面属于各自的创作者。本站仅提供在线观看入口。影片按原有署名与许可使用，未修改影片内容。封面与影片来自 Blender Studio、Blender Video、Wikimedia Commons、Internet Archive 或 Mux 的公开 HLS 示例。中文片名方便检索。
+https://studio.blender.org/remixing/
+https://video.blender.org/c/blender_open_movies/videos
 
 Big Buck Bunny (2008)
 © Blender Foundation | www.bigbuckbunny.org
 https://studio.blender.org/projects/big-buck-bunny/
 https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_4K.webm
+Sunflower edition © Janus B. Kristensen 2013
+https://bbb3d.renderfarming.net/download.html
+https://archive.org/details/big-buck-bunny-2008-4k-60fps
+https://archive.org/details/big-buck-bunny-1440p-60-fps-vp-8
 https://creativecommons.org/licenses/by/3.0/
 
 Tears of Steel (2012)
@@ -19,3 +25,33 @@ Elephants Dream (2006)
 https://studio.blender.org/projects/elephants-dream/
 https://commons.wikimedia.org/wiki/File:Elephants_Dream_(2006)_1080p24.webm
 https://creativecommons.org/licenses/by/2.5/
+
+Sintel (2010)
+© Blender Foundation | durian.blender.org
+https://durian.blender.org/sharing/
+https://video.blender.org/w/2PcJe5aZqozRvH7MJ8BTmC
+https://creativecommons.org/licenses/by/3.0/
+
+Spring (2019)
+© Blender Foundation | studio.blender.org
+https://studio.blender.org/projects/spring/
+https://video.blender.org/w/8B5QmoLSS3mWJ4fmZZu3Ye
+https://creativecommons.org/licenses/by/4.0/
+
+Glass Half (2015)
+(CC) Blender Foundation | studio.blender.org
+https://studio.blender.org/projects/glass-half/pages/licensing/
+https://video.blender.org/w/dnayqfMS4PAE9pSZ3kyVUb
+https://creativecommons.org/licenses/by/3.0/
+
+Caminandes 3: Llamigos (2016)
+(CC) Blender Foundation | studio.blender.org
+https://studio.blender.org/projects/caminandes-3/
+https://video.blender.org/w/5ruRYckTcQMTMQvyqMnVsr
+https://creativecommons.org/licenses/by/3.0/
+
+Cosmos Laundromat: First Cycle (2015)
+(CC) Blender Foundation | studio.blender.org
+https://studio.blender.org/projects/cosmos-laundromat/
+https://video.blender.org/w/wfW3bDTkUhQKRnEfT9Wpeq
+https://creativecommons.org/licenses/by/3.0/

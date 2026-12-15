@@ -2,20 +2,8 @@ import {makeId,type Source} from './screen-catalog';
 import {cleanTitle,episodeKey,filmKey,type Episode,type Film,type Line} from './screen';
 import {isAdultContent,isRelevant} from './cms-parser';
 import {mediaURL,issue,upstream,textBody} from './screen-network';
+import {movies,openFilmLines} from './screen-open';
 
-const movies=[
-  {id:'bunny',title:'大雄兔',alias:'Big Buck Bunny 大兔子 兔子 桃子',type:'动画',year:'2008',
-   path:'c/c0/Big_Buck_Bunny_4K.webm',alt:'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8'},
-  {id:'steel',title:'钢铁之泪',alias:'Tears of Steel',type:'科幻片',year:'2012',
-   path:'1/10/Tears_of_Steel_in_4k_-_Official_Blender_Foundation_release.webm',alt:'https://test-streams.mux.dev/tos_ismc/main.m3u8'},
-  {id:'dream',title:'大象之梦',alias:'Elephants Dream',type:'动画',year:'2006',
-   path:'2/28/Elephants_Dream_%282006%29_1080p24.webm',alt:''}
-];
-const artwork={
-  bunny:'92/96/9296b1255fff3ef0e25da43f70616349_m.webp',
-  steel:'3c/83/3c833d978e7de4b58eaa1a12be541664_m.webp',
-  dream:'04/77/0477dfea1d88a94ba1a75f99f433b8f6_m.webp'
-};
 const text=(v:unknown,max=120)=>String(v??'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,max);
 export const validID=(id:string)=>/^[a-zA-Z0-9_-]{1,90}$/.test(id);
 const cover=(raw:string,session:string,base?:string)=>{
@@ -58,14 +46,14 @@ function builtins(source:Source,session:string,q:string,id?:string):Film[]{
       lines:extractLines('正片$'+source.url,'直连',source,session)}];
   }
   return movies.flatMap(movie=>{
-    if(id&&id!==movie.id||q&&!cleanTitle(movie.title+movie.alias).includes(cleanTitle(q)))return [];
-    const {title,year,type,path,alt}=movie;
-    const host='https://upload.wikimedia.org/wikipedia/commons/';
-    const urls=[host+path,host+'transcoded/'+path+'/'+path.split('/').at(-1)+'.1080p.vp9.webm',alt].filter(Boolean);
+    if(id&&id!==movie.id||q&&!cleanTitle(movie.title+movie.alias+(movie.tags||'')).includes(cleanTitle(q)))return [];
+    const {title,year,type}=movie;
+    const choices=openFilmLines(movie);
     return [{title,type,year,key:filmKey(title,year,type),source:source.id,id:movie.id,
-      summary:movie.alias.split(' 大兔子')[0]+' · © Blender Foundation · CC BY，详见影片署名。',
-      poster:cover('https://studio.blender.org/files/public/thumbnail/'+artwork[movie.id as keyof typeof artwork],session),
-      lines:extractLines(urls.map(url=>'正片$'+url).join('$$$'),'开放电影原版$$$兼容版$$$自适应 HLS',source,session)}];
+      summary:movie.summary+' · '+movie.alias+' · © Blender Foundation · CC BY，详见影片署名。',
+      poster:cover(movie.artwork?'https://studio.blender.org/files/public/thumbnail/'+movie.artwork:
+        'https://video.blender.org/lazy-static/thumbnails/'+movie.video+'.jpg',session),
+      lines:extractLines(choices.map(c=>'正片$'+c[1]).join('$$$'),choices.map(c=>c[0]).join('$$$'),source,session)}];
   });
 }
 export function parseFilms(raw:unknown,source:Source,session:string,query='',id?:string):Film[]{

@@ -103,7 +103,7 @@ export function ScreenPlayer(props:Props){
         const {default:Engine}=await import('hls.js');
         if(disposed)return;
         if(Engine.isSupported()){
-          hls=new Engine({maxBufferLength:40,backBufferLength:30,startPosition:from||-1,
+          hls=new Engine({maxBufferLength:40,backBufferLength:30,startPosition:from||-1,autoStartLoad:false,
             startLevel:preference==='smooth'?0:-1,capLevelToPlayerSize:false});
           controller.current=hls;
           hls.on(Engine.Events.MANIFEST_PARSED,(_,data)=>{
@@ -112,6 +112,7 @@ export function ScreenPlayer(props:Props){
               .sort((a,b)=>tier(b)-tier(a)||b.bitrate-a.bitrate);
             setLevels(ranks);
             if(preference==='quality'&&ranks.length)hls.startLevel=ranks[0].index;
+            hls.startLoad(from||-1);
           });
           hls.on(Engine.Events.LEVEL_SWITCHED,(_,data)=>{if(!disposed)setBitrate(hls?.levels[data.level]?.bitrate||0)});
           hls.on(Engine.Events.ERROR,(_,data)=>{if(data.fatal)fail('播放列表或媒体分片加载失败')});

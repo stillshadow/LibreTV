@@ -1,9 +1,13 @@
 /** Public data contract. Source URLs and subscription credentials never reach the player. */
 export type Preference = 'auto' | 'quality' | 'smooth';
 export interface Picture { width:number; height:number }
+export const issues={
+  timeout:'读取超时',network:'暂时连不上',limited:'上游限流',denied:'来源拒绝访问',missing:'地址已失效',
+  format:'未识别视频格式',unsupported:'请在播放时确认',range:'不支持分段读取',server:'上游暂不可用'
+} as const;
 export type Sample = Partial<Picture> & {
   declared?:Picture; measured?:boolean; bitrate?:number; latency?:number; speed?:number;
-  codec?:string; failed?:boolean; sampled?:boolean; hls?:boolean
+  codec?:string; failed?:boolean; sampled?:boolean; hls?:boolean; problem?:keyof typeof issues
 };
 export type Episode = { key:string; name:string; ticket:string; hls?:boolean; webm?:boolean };
 export type Line = { key:string; source:string; name:string; episodes:Episode[] };
@@ -15,7 +19,7 @@ export type Group = Film & { versions:Film[] };
 export type SavedFilm = Pick<Film,'key'|'title'|'year'|'type'|'id'|'source'>;
 export type Progress = SavedFilm & { episode:string; label:string; line:string; time:number; duration:number };
 export type Setting = { preference:Preference; intro:number; outro:number; next:boolean };
-export const defaults:Setting={preference:'auto',intro:0,outro:0,next:true};
+export const defaults:Setting={preference:'quality',intro:0,outro:0,next:true};
 export type Entry = { key:string; value:Progress|SavedFilm|Setting|string|null; rev:number; updated:number };
 export type Member = { id:string; name:string; guest:boolean };
 export type CatalogItem = { id:string; name:string; kind:'cms'|'film'|'collection' };
@@ -40,6 +44,17 @@ export function groupFilms(films:Film[]):Group[]{
     if(!group.poster&&film.poster)group.poster=film.poster;
   }
   return [...byId.values()];
+}
+// Interleave providers within a result page. A fast response from one index
+// should neither fill all visible cards nor starve the other sources of probes.
+export function distribute(films:Film[],sources:CatalogItem[]){
+  const order=new Map(sources.map((s,i)=>[s.id,i]));
+  const slots=new Map<string,number>();
+  return films.map(f=>{
+    const slot=slots.get(f.source)||0;
+    slots.set(f.source,slot+1);
+    return {film:f,rank:Math.floor(slot/3)*sources.length+(order.get(f.source)??sources.length)};
+  }).sort((a,b)=>a.rank-b.rank).map(row=>row.film);
 }
 export function episodeKey(name:string) {
   const label=name.normalize('NFKC').replace(/\s/g,'').toLowerCase();
@@ -85,7 +100,7 @@ export function score(option:Option,preference:Preference) {
   const unstable=!!(s.speed&&rate&&s.speed<rate*1.2);
   const cost=Math.min(8,(s.latency||0)/750);
   const stalls=Math.min(8,option.stalls||0);
-  const verified=s.measured?10:s.sampled?4:s.declared?-28:0;
+  const verified=s.measured?10:s.declared?(preference==='quality'?-72:preference==='auto'?-36:-8):s.sampled?4:0;
   const bandwidth=Math.min(6,rate/2500000);
   if(preference==='smooth')return detail*5+verified-cost*6-(unstable?25:0)-stalls*18;
   if(preference==='quality')return detail*35+verified+bandwidth-cost-stalls*4;

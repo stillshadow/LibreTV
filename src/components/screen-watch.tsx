@@ -1,9 +1,9 @@
 'use client';
 
 import {useState,useEffect,useRef,useMemo} from 'react';
-import {badge,compareEpisode,formatTime,optionsFor,score,saved,tier,
+import {badge,compareEpisode,formatTime,issues,optionsFor,score,saved,tier,
   type CatalogItem,type Line,type Group,type Progress,type Setting,type Option,type Film,type Picture} from '@/lib/screen';
-import {cacheSample,films,lines,parallel,sample,type Write} from '@/lib/screen-client';
+import {cacheSample,films,invalidateSamples,lines,parallel,sample,type Write} from '@/lib/screen-client';
 import {Icon} from './icon';
 import {ScreenPlayer} from './screen-player';
 
@@ -16,8 +16,10 @@ export function qualityDescription(item:Option){
   if(item.bad)return '播放失败';
   if(!s)return '检测中';
   const size=s.measured?s:s.declared;
-  const flag=s.measured?'实测':s.declared?'标称':s.failed?'待重试':'待播放确认';
+  const problem=s.problem&&issues[s.problem];
+  const flag=s.measured?'实测':s.declared?'标称':problem||(s.failed?'待重试':'待播放确认');
   return [size?flag+' '+badge(size):flag,size&&size.width+'×'+size.height,
+    !s.measured&&s.declared&&problem,
     s.bitrate&&((s.bitrate/1000000).toFixed(1)+' Mbps'),s.latency!==undefined&&s.latency+' ms'].filter(Boolean).join(' · ');
 }
 export function ScreenWatch({viewer,group,progress,setting,sources,write,close,toggle,favorite,fromLibrary}:WatchProps){
@@ -105,10 +107,10 @@ export function ScreenWatch({viewer,group,progress,setting,sources,write,close,t
     if(selected||!ranked.length||!ranked.every(o=>o.episode.key===active))return;
     const top=ranked.find(o=>!o.bad);
     if(!top){if(!busy)setError('当前集的线路都未能播放，可手动重试或选择其他集。');return}
-    if(ready||!busy&&ranked.every(o=>o.sample)||tier(top.sample)>=2160&&top.sample?.measured){
+    if(ready||!busy&&ranked.every(o=>o.sample)||preference==='quality'&&tier(top.sample)>=2160&&top.sample?.measured){
       setError('');setSelected(top);
     }
-  },[selected,ranked,ready,busy,active]);
+  },[selected,ranked,ready,busy,active,preference]);
   function change(key:string){
     if(key===active)return;
     pos.current=0;setError('');setMessage('');setSelected(undefined);setReady(false);setOptions([]);setEpisode(key);
@@ -117,6 +119,12 @@ export function ScreenWatch({viewer,group,progress,setting,sources,write,close,t
     if(!option||option.episode.key!==active)return;
     if(now.current?.episode.ticket===option.episode.ticket)return;
     setSelected(option);setError('');setMessage('');
+  }
+  function prefer(value:Setting['preference']){
+    write('settings',{...setting,preference:value});
+    const best=ranked.filter(p=>!p.bad&&p.sample&&!p.sample.failed)
+      .sort((a,b)=>score(b,value)-score(a,value))[0];
+    if(selected&&best)choose(best);
   }
   const remember=(time:number,duration:number)=>{
     if(!selected||now.current?.episode.ticket!==selected.episode.ticket)return;
@@ -135,10 +143,11 @@ export function ScreenWatch({viewer,group,progress,setting,sources,write,close,t
     if(!selected)return;
     const item=latest.current.find(p=>p.episode.ticket===selected.episode.ticket);
     if(!item||tier(item.sample)>=tier(size))return;
-    const data=cacheSample(viewer,group,item,{...item.sample,...size,measured:true,failed:false});
+    const data=cacheSample(viewer,group,item,{...item.sample,...size,measured:true,failed:false,problem:undefined});
     setOptions(prev=>prev.map(p=>p.episode.ticket===selected.episode.ticket?{...p,sample:data}:p));
   }
   function refresh(){
+    invalidateSamples(viewer,group);
     setError('');setMessage('');setFound([]);setSelected(undefined);setOptions([]);setReady(false);
     for(const f of group.versions)f.lines=undefined;
     setRound(v=>v+1);
@@ -178,7 +187,7 @@ export function ScreenWatch({viewer,group,progress,setting,sources,write,close,t
       {tab==='episodes'?<div className="episodeList">
         {allEpisodes.map(e=><button key={e.key} aria-pressed={e.key===active} onClick={()=>change(e.key)}>{e.name}</button>)}
       </div>:<>
-        <select aria-label="选源偏好" value={preference} onChange={e=>write('settings',{...setting,preference:e.target.value as Setting['preference']})}>
+        <select aria-label="选源偏好" value={preference} onChange={e=>prefer(e.target.value as Setting['preference'])}>
           <option value="auto">自动 · 均衡</option><option value="quality">画质优先</option><option value="smooth">流畅优先</option>
         </select>
         <div className="lineList">

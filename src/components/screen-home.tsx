@@ -1,8 +1,8 @@
 'use client';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {badge,defaults,formatTime,groupFilms,tier,saved,type View,type Entry,type Group,type Film,type Setting,
+import {badge,defaults,distribute,formatTime,groupFilms,tier,saved,type View,type Entry,type Group,type Film,type Setting,
   type Progress,type SavedFilm,type Sample,type Member} from '@/lib/screen';
-import {Diary,films,lines,loadView,parallel,sample,screen,type Write} from '@/lib/screen-client';
+import {Diary,films,invalidateSamples,lines,loadView,parallel,sample,screen,type Write} from '@/lib/screen-client';
 import {announceSessionChange,recheckSession,useAuth} from './auth';
 import {useToast} from './toast';
 import {Icon} from './icon';
@@ -120,7 +120,7 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
   const history=rows.filter(e=>e.key.startsWith('play:')),favorites=rows.filter(e=>e.key.startsWith('fav:'));
   const queries=rows.filter(e=>e.key.startsWith('query:')).slice(0,10);
   const setting=(items.get('settings')?.value as Setting)||defaults;
-  const groups=useMemo(()=>groupFilms(found),[found]);
+  const groups=useMemo(()=>groupFilms(distribute(found,sources)),[found,sources]);
   const results=useMemo(()=>groups.filter(f=>tier(samples[f.key])>=quality).sort((a,b)=>{
     if(query){
       const exact=Number(b.title===query)-Number(a.title===query);
@@ -165,8 +165,7 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
   useEffect(()=>{
     const ctrl=new AbortController(),signal=ctrl.signal;
     setFound([]);setSamples({});setCount(0);setErrors(0);setLimit(24);
-    const list=[...sources].sort((a,b)=>Number(b.kind!=='cms')-Number(a.kind!=='cms'));
-    void parallel(list,6,signal,async source=>{
+    void parallel(sources,6,signal,async source=>{
       try{
         const rows=await films(member.id,source.id,query,signal);
         if(!signal.aborted)setFound(old=>[...old,...rows]);
@@ -186,18 +185,17 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
     if(selection||page!=='home')return;
     const batch=scan.current,signal=batch.ctrl.signal;
     const candidates=groups.slice(0,quality?Math.max(60,limit):limit);
-    for(const group of candidates)for(const f of group.versions){
-      if(inspected.current.has(f))continue;
-      inspected.current.add(f);batch.queue.push(f);
-    }
+    batch.queue=candidates.flatMap(group=>group.versions.slice(0,quality?4:2))
+      .filter(f=>!inspected.current.has(f));
     async function inspect(){
       batch.active++;
       try{
         while(batch.queue.length&&!signal.aborted){
           const film=batch.queue.shift()!;
+          inspected.current.add(film);
           try{
             const options=await lines(member.id,film,signal);
-            for(const line of options){
+            for(const line of options.slice(0,quality?4:3)){
               if(signal.aborted)return;
               const info=await sample(member.id,film,{line,episode:line.episodes[0]},signal);
               if(signal.aborted)return;
@@ -236,6 +234,7 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
   const feature=groups.find(g=>g.source!=='openfilms'&&g.poster)||groups.find(g=>g.source==='openfilms'&&g.id==='steel')||groups.find(g=>g.poster);
   const libraryRows=page==='play'?history:favorites;
   const measureCount=groups.filter(g=>samples[g.key]?.measured).length;
+  const measuring=groups.slice(0,quality?Math.max(60,limit):limit).some(g=>!samples[g.key]);
   return <>
     <header className="cinemaTop">
       <button className="brand" onClick={()=>navigate('home')}><span><Play/></span>影阁</button>
@@ -275,12 +274,12 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
               {measureCount?' · '+measureCount+' 部已测画质':''}{errors?' · '+errors+' 个来源暂不可用':''}</small></div>
           <div className="filters">{([[0,'全部'],[2160,'4K'],[1440,'2K 及以上'],[1080,'1080P 及以上']] as const).map(([q,n])=>
             <button key={q} aria-pressed={quality===q} onClick={()=>setQuality(q)}>{n}</button>)}
-            <button title="刷新片源" aria-label="刷新片源" onClick={()=>search(query)}><Icon name="refresh"/></button></div>
+            <button title="刷新片源" aria-label="刷新片源" onClick={()=>{invalidateSamples(member.id);search(query)}}><Icon name="refresh"/></button></div>
         </div>
         {results.length?<div className="posters">
           {results.slice(0,limit).map(g=><Poster key={g.key} film={g} info={samples[g.key]} favorite={items.has('fav:'+g.key)}
             watch={()=>watch(g)} toggle={()=>toggle(g)}/>)}
-        </div>:<div className="waitState" role="status">{loading?'正在搜索…':quality?'暂未实测到此清晰度。可切回全部，查看待检测的线路。':sources.length?'没有找到匹配的影片。可以试试原名或缩短关键词。':'当前还没有启用的片源。'}
+        </div>:<div className="waitState" role="status">{loading?'正在搜索…':quality&&measuring?'正在抽样检测画质…':quality?'暂未实测到此清晰度。可切回全部，查看待检测的线路。':sources.length?'没有找到匹配的影片。可以试试原名或缩短关键词。':'当前还没有启用的片源。'}
           {quality>0&&<button onClick={()=>setQuality(0)}>查看全部</button>}</div>}
         {(limit<results.length||quality>0&&Math.max(60,limit)<groups.length)&&<button className="seeMore" onClick={()=>setLimit(v=>Math.max(quality?60:0,v)+24)}>继续加载</button>}
         {!query&&favorites.length>0&&<><div className="bar"><h2>我的收藏</h2><button onClick={()=>navigate('fav')}>查看全部</button></div>{shelf(favorites.slice(0,4))}</>}

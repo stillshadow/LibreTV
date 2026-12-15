@@ -2,6 +2,7 @@ import {catalog,active,publicSources} from '@/lib/screen-catalog';
 import {json,siteSession,currentMember,entries,writeEntry,sameSite,memberAction} from '@/lib/screen-member';
 import {fetchFilms,validID} from '@/lib/screen-search';
 import {openTicket,measure} from '@/lib/screen-network';
+import {prioritized} from '@/lib/screen-audit';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -19,8 +20,8 @@ export async function POST(req:Request){
     const member=currentMember(req,session);
     const {action,source,query,id,ticket}=input;
     if(action==='view'){
-      const [config,records]=await Promise.all([catalog(),entries(member.id)]);
-      return json({member,sources:publicSources(config),entries:records,cursor:Date.now()});
+      const [sources,records]=await Promise.all([catalog().then(publicSources).then(prioritized),entries(member.id)]);
+      return json({member,sources,entries:records,cursor:Date.now()});
     }
     if(input.viewer!==member.id)return json({error:'成员已切换，请刷新页面'},409);
     if(action==='member')return await memberAction(req,session,member,input);
