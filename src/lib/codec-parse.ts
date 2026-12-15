@@ -17,6 +17,8 @@ export interface MediaResolution {
   height: number;
 }
 
+export type MediaDetails={format?:'H.264'|'HEVC'|'VP9'|'VP8'|'AV1'|'Dolby Vision';duration?:number};
+
 /** H.264 里带 chroma_format_idc 等扩展字段的 profile（Baseline/Main 没有这些） */
 const H264_HIGH_PROFILES = new Set([100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135]);
 
@@ -295,7 +297,7 @@ function collectElementaryStream(buf: Uint8Array, start: number, videoPid: numbe
 }
 
 /** 解析 TS 分片得到分辨率 */
-export function parseTsVideoResolution(buf: Uint8Array): MediaResolution | undefined {
+export function parseTsVideoResolution(buf: Uint8Array,details?:MediaDetails): MediaResolution | undefined {
   const start = findTsOffset(buf);
   if (start < 0) return undefined;
 
@@ -315,10 +317,15 @@ export function parseTsVideoResolution(buf: Uint8Array): MediaResolution | undef
 
   const es = collectElementaryStream(buf, start, videoPid<0?-1:videoPid&0x1fff);
   if (es.length === 0) return undefined;
-  if(videoPid>=0x2000)return hevcSize(es);
+  if(videoPid>=0x2000){
+    const size=hevcSize(es);
+    if(details&&size)details.format='HEVC';
+    return size;
+  }
   const sps = findH264Sps(es);
-  if (!sps) return undefined;
-  return parseH264Sps(sps);
+  const size=sps&&parseH264Sps(sps);
+  if(details&&size)details.format='H.264';
+  return size;
 }
 
 // ——— MP4 / fMP4 ———
@@ -350,9 +357,9 @@ function boxType(buf: Uint8Array, offset: number): string {
  * SampleEntry(6 保留 + 2 data_reference_index) + 2 pre_defined + 2 reserved + 12 pre_defined
  * = 载荷偏移 24，宽高各 16 位固定点整数。
  */
-function readVisualSampleEntry(buf: Uint8Array, boxStart: number): MediaResolution | undefined {
-  const offset = boxStart + 8 + 24;
-  if (offset + 4 > buf.length) return undefined;
+function readVisualSampleEntry(buf: Uint8Array, payload: number, end:number): MediaResolution | undefined {
+  const offset = payload + 24;
+  if (offset + 4 > end) return undefined;
   const width = (buf[offset] << 8) | buf[offset + 1];
   const height = (buf[offset + 2] << 8) | buf[offset + 3];
   if (width <= 0 || height <= 0) return undefined;
@@ -367,7 +374,7 @@ function isPrintableType(type: string): boolean {
   return true;
 }
 
-function scanBoxes(buf: Uint8Array, from: number, to: number, depth=0): MediaResolution | undefined {
+function scanBoxes(buf: Uint8Array, from: number, to: number, depth=0,details?:MediaDetails): MediaResolution | undefined {
   if(depth>12)return undefined;
   let p = from;
   while (p + 8 <= to) {
@@ -388,13 +395,27 @@ function scanBoxes(buf: Uint8Array, from: number, to: number, depth=0): MediaRes
     // A network sample can end inside a large moov or trak. A complete
     // child visual entry still carries dimensions before the sample tables.
     if (p + size > to && !CONTAINER_BOXES[type]) return undefined;
+    if(details&&type==='mvhd'&&depth===1){
+      const version=buf[p+header];
+      const start=p+header+(version===1?20:12);
+      if((version===0||version===1)&&start+(version===1?12:8)<=p+size){
+        const scale=readU32(buf,start);
+        const units=version===1?readU32(buf,start+4)*4294967296+readU32(buf,start+8):readU32(buf,start+4);
+        const duration=units/scale;
+        if(scale&&Number.isSafeInteger(units)&&duration>0&&duration<=604800&&units!==0xffffffff)details.duration=duration;
+      }
+    }
     if (VISUAL_BOXES.has(type)) {
-      const found = readVisualSampleEntry(buf, p);
-      if (found) return found;
+      const found = readVisualSampleEntry(buf, p+header, p+size);
+      if (found) {
+        if(details)details.format=({avc1:'H.264',avc3:'H.264',hvc1:'HEVC',hev1:'HEVC',vp09:'VP9',av01:'AV1',
+          dvhe:'Dolby Vision',dvh1:'Dolby Vision'} as Record<string,MediaDetails['format']>)[type];
+        return found;
+      }
     }
     const childHeader = CONTAINER_BOXES[type];
     if (childHeader !== undefined) {
-      const found = scanBoxes(buf, p + childHeader + header-8, Math.min(to,p + size),depth+1);
+      const found = scanBoxes(buf, p + childHeader + header-8, Math.min(to,p + size),depth+1,details);
       if (found) return found;
     }
     p += size;
@@ -403,8 +424,8 @@ function scanBoxes(buf: Uint8Array, from: number, to: number, depth=0): MediaRes
 }
 
 /** 解析 MP4 / fMP4（init segment）得到分辨率 */
-export function parseMp4VideoResolution(buf: Uint8Array): MediaResolution | undefined {
-  return scanBoxes(buf, 0, buf.length);
+export function parseMp4VideoResolution(buf: Uint8Array,details?:MediaDetails): MediaResolution | undefined {
+  return scanBoxes(buf, 0, buf.length,0,details);
 }
 
 /** 是否以 MP4 box 开头：用来在拿不到扩展名时判断分片是 fMP4 还是 TS */

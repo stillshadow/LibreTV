@@ -1,7 +1,7 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {active,fromLegacy,adminSources,publicSources,type Source} from './screen-catalog';
 import {extractLines,parseFilms} from './screen-search';
-import {afterMdat,issue,mediaURL,openTicket,rewrite,variantInfo,webmSize} from './screen-network';
+import {afterMdat,averageBitrate,issue,mediaURL,openTicket,rewrite,variantInfo,webmSize} from './screen-network';
 import {badge,cleanTitle,episodeKey,filmKey,groupFilms,optionsFor,score,tier,type Option} from './screen';
 import {validateEntry} from './screen-member';
 import {subKeyPrefix} from './source-key';
@@ -141,6 +141,21 @@ describe('stream evidence and rendering',()=>{
     expect(afterMdat(b)).toBe(6000000024);
     b.writeBigUInt64BE(0n,32);
     expect(afterMdat(b)).toBeUndefined();
+  });
+  it('reads the actual WebM codec and dimensions even if CodecID follows the video entry',()=>{
+    const details={};
+    const buffer=Buffer.from([0x1a,0x45,0xdf,0xa3,0x80,
+      0x15,0x49,0xa9,0x66,0x87,0x44,0x89,0x84,0x44,0x7a,0,0,
+      0xae,0x91,0xe0,0x88,0xb0,0x82,10,0,0xba,0x82,5,160,0x86,0x85,...Buffer.from('V_VP9')]);
+    expect(webmSize(buffer,details)).toEqual({width:2560,height:1440});
+    expect(details).toEqual({format:'VP9',duration:1});
+  });
+  it('estimates the file average only with a known full byte count and duration',()=>{
+    const part=new Response(null,{status:206,headers:{'content-length':'150000','content-range':'bytes 0-149999/1000000000'}});
+    expect(averageBitrate(part,1000)).toBe(8000000);
+    expect(averageBitrate(part)).toBeUndefined();
+    expect(averageBitrate(new Response(null,{status:206,headers:{'content-length':'150000'}}),10)).toBeUndefined();
+    expect(averageBitrate(new Response(null,{headers:{'content-length':'12500000'}}),100)).toBe(1000000);
   });
   it('normalizes viewing records and refuses cross-title or invalid progress',()=>{
     const key='play:'+film.key;

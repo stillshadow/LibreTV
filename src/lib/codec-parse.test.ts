@@ -325,6 +325,23 @@ function buildMoov(width: number, height: number, entryType = 'avc1'): Uint8Arra
 }
 
 describe('parseMp4VideoResolution', () => {
+  it.each([0,1])('reads version %i movie duration and codec from bounded boxes',version=>{
+    const header=Buffer.alloc(32);
+    header[0]=version;
+    const offset=version?20:12;
+    header.writeUInt32BE(1000,offset);
+    if(version)header.writeBigUInt64BE(BigInt(125000),offset+4);
+    else header.writeUInt32BE(125000,offset+4);
+    const details={};
+    const moov=box('moov',concat([box('mvhd',header),buildMoov(3840,2160,'hvc1').slice(8)]));
+    expect(parseMp4VideoResolution(moov,details)).toEqual({width:3840,height:2160});
+    expect(details).toEqual({format:'HEVC',duration:125});
+  });
+  it('rejects a truncated visual sample entry even if bytes follow the box',()=>{
+    const fake=buildVisualEntry('avc1',1920,1080);
+    fake[3]=12;
+    expect(parseMp4VideoResolution(fake)).toBeUndefined();
+  });
   it('从 moov → trak → mdia → minf → stbl → stsd → avc1 取出宽高', () => {
     expect(parseMp4VideoResolution(buildMoov(1920, 1080))).toEqual({ width: 1920, height: 1080 });
   });

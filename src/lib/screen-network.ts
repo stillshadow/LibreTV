@@ -1,7 +1,7 @@
 import { fetchWithSafeRedirects } from './fetch-utils';
 import { isValidProxyUrl } from './ssrf';
 import { wrap, unwrap } from './pan-seal';
-import { decryptAes128CbcPrefix, parseMp4VideoResolution, parseTsVideoResolution } from './codec-parse';
+import { decryptAes128CbcPrefix, parseMp4VideoResolution, parseTsVideoResolution,type MediaDetails } from './codec-parse';
 import { hlsPrefix } from './screen-hls';
 import { type Picture, type Sample } from './screen';
 
@@ -84,7 +84,7 @@ export function variantInfo(text:string,base:string){
 
 // Minimal EBML reader for the video TrackEntry. Dimensions are read from the
 // PixelWidth / PixelHeight fields, never inferred from the file name or bitrate.
-export function webmSize(b:Uint8Array):Picture|undefined {
+export function webmSize(b:Uint8Array,details?:MediaDetails):Picture|undefined {
   if(b[0]!==26||b[1]!==69||b[2]!==223||b[3]!==163)return;
   let offset=0;
   const read=(id=false)=>{
@@ -95,25 +95,53 @@ export function webmSize(b:Uint8Array):Picture|undefined {
     return value;
   };
   try{
-    const scan=(limit:number,depth:number):Picture|undefined=>{
-      let width=0,height=0;
+    const scan=(limit:number,depth:number,parent=0):Picture|undefined=>{
+      let width=0,height=0,scale=1000000,ticks=0;
+      let format:MediaDetails['format'],picture:Picture|undefined;
       while(offset<limit&&depth<=6){
         const id=read(true),size=read(),end=Math.min(limit,offset+size);
-        if([0x18538067,0x1654ae6b,0xae,0xe0].includes(id)){
-          const result=scan(end,depth+1);if(result)return result;
-        }else if((id===0xb0||id===0xba)&&size<=4){
+        if([0x18538067,0x1549a966,0x1654ae6b,0xae,0xe0].includes(id)){
+          const result=scan(end,depth+1,id);
+          if(result){
+            if(parent===0xae)picture=result;
+            else return result;
+          }
+        }else if(details&&parent===0x1549a966&&id===0x2ad7b1&&size<=6){
+          scale=0;
+          while(offset<end)scale=scale*256+b[offset++];
+        }else if(details&&parent===0x1549a966&&id===0x4489&&(size===4||size===8)&&end-offset===size){
+          const view=new DataView(b.buffer,b.byteOffset+offset,size);
+          ticks=size===4?view.getFloat32(0):view.getFloat64(0);
+        }else if(details&&parent===0xae&&id===0x86&&size<=32){
+          const codec=new TextDecoder().decode(b.subarray(offset,end));
+          format=({V_VP8:'VP8',V_VP9:'VP9',V_AV1:'AV1','V_MPEG4/ISO/AVC':'H.264','V_MPEGH/ISO/HEVC':'HEVC'} as Record<string,MediaDetails['format']>)[codec];
+        }else if(parent===0xe0&&(id===0xb0||id===0xba)&&size<=4&&size===end-offset){
           let value=0;while(offset<end)value=value*256+b[offset++];
           if(id===0xb0)width=value;else height=value;
           if(width&&height&&width<=16384&&height<=16384)return {width,height};
         }
         offset=end;
       }
+      if(details&&ticks&&scale){
+        const duration=ticks*scale/1e9;
+        if(duration>0&&duration<=604800)details.duration=duration;
+      }
+      if(picture&&details&&format)details.format=format;
+      return picture;
     };
     return scan(b.length,0);
   }catch{return}
 }
-export function inspectBytes(b:Uint8Array){
-  try{return webmSize(b)||parseMp4VideoResolution(b)||parseTsVideoResolution(b)}catch{return}
+export function inspectBytes(b:Uint8Array,details?:MediaDetails){
+  try{return webmSize(b,details)||parseMp4VideoResolution(b,details)||parseTsVideoResolution(b,details)}catch{return}
+}
+export function averageBitrate(res:Response,seconds?:number){
+  if(!seconds||!Number.isFinite(seconds)||seconds<=0||res.headers.get('content-encoding'))return;
+  const total=res.status===206?res.headers.get('content-range')?.match(/^bytes \d+-\d+\/(\d+)$/i)?.[1]:
+      res.status===200?res.headers.get('content-length'):null;
+  if(!total||!Number.isSafeInteger(Number(total)))return;
+  const rate=Math.round(Number(total)*8/seconds);
+  if(rate>=1000&&rate<=2e9)return rate;
 }
 // On non-faststart MP4s the media payload precedes moov. Skip mdat with a
 // second bounded Range request instead of downloading the entire feature.
@@ -133,7 +161,7 @@ export function afterMdat(bytes:Uint8Array){
 export async function measure(url:string,signal:AbortSignal):Promise<Sample>{
   const start=Date.now();
   const result:Sample={};
-  const problem=(reason:NonNullable<Sample['problem']>)=>({...result,latency:Date.now()-start,failed:!result.declared,problem:reason});
+  const problem=(reason:NonNullable<Sample['problem']>)=>({...result,latency:Date.now()-start,failed:true,problem:reason});
   try{
     let next=url,part:ReturnType<typeof hlsPrefix>|undefined;
     for(let hop=0;hop<5;hop++){
@@ -187,14 +215,22 @@ export async function measure(url:string,signal:AbortSignal):Promise<Sample>{
         try{bytes=new Uint8Array(decryptAes128CbcPrefix(bytes,key,iv))}finally{key.fill(0)}
         result.latency=Date.now()-start;
       }
-      let size=inspectBytes(bytes);
+      const details:MediaDetails={};
+      let size=inspectBytes(bytes,details);
       const moov=!part&&!size&&res.status===206?afterMdat(bytes):undefined;
       if(moov){
         const suffix=await upstream(finalUrl,signal,'bytes='+moov+'-'+(moov+262143));
-        if(suffix.res.status===206)size=inspectBytes(await readBytes(suffix.res,262144,true));
+        if(suffix.res.status===206)size=inspectBytes(await readBytes(suffix.res,262144,true),details);
         else void suffix.res.body?.cancel();
       }
-      if(size&&size.width>=64&&size.height>=64&&size.width<=16384&&size.height<=16384)Object.assign(result,size,{measured:true});
+      if(size&&size.width>=64&&size.height>=64&&size.width<=16384&&size.height<=16384){
+        Object.assign(result,size,{measured:true});
+        if(details.format)result.format=details.format;
+        if(!part&&!result.hls){
+          const average=averageBitrate(res,details.duration);
+          if(average)result.bitrate=average;
+        }
+      }
       else result.problem='unsupported';
       return result;
     }

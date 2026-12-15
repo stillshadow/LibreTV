@@ -7,7 +7,7 @@ export const issues={
 } as const;
 export type Sample = Partial<Picture> & {
   declared?:Picture; measured?:boolean; bitrate?:number; latency?:number; speed?:number;
-  codec?:string; failed?:boolean; sampled?:boolean; hls?:boolean; problem?:keyof typeof issues
+  codec?:string; format?:string; failed?:boolean; sampled?:boolean; hls?:boolean; problem?:keyof typeof issues
 };
 export type Episode = { key:string; name:string; ticket:string; hls?:boolean; webm?:boolean };
 export type Line = { key:string; source:string; name:string; episodes:Episode[] };
@@ -100,7 +100,7 @@ export function score(option:Option,preference:Preference) {
   const unstable=!!(s.speed&&rate&&s.speed<rate*1.2);
   const cost=Math.min(8,(s.latency||0)/750);
   const stalls=Math.min(8,option.stalls||0);
-  const verified=s.measured?10:s.declared?(preference==='quality'?-72:preference==='auto'?-36:-8):s.sampled?4:0;
+  const verified=s.measured?10:s.declared?(preference==='quality'?-80:preference==='auto'?-36:-8):s.sampled?4:0;
   const bandwidth=Math.min(6,rate/2500000);
   if(preference==='smooth')return detail*5+verified-cost*6-(unstable?25:0)-stalls*18;
   if(preference==='quality')return detail*35+verified+bandwidth-cost-stalls*4;

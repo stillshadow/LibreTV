@@ -20,7 +20,8 @@ export function qualityDescription(item:Option){
   const flag=s.measured?'实测':s.declared?'标称':problem||(s.failed?'待重试':'待播放确认');
   return [size?flag+' '+badge(size):flag,size&&size.width+'×'+size.height,
     !s.measured&&s.declared&&problem,
-    s.bitrate&&((s.bitrate/1000000).toFixed(1)+' Mbps'),s.latency!==undefined&&s.latency+' ms'].filter(Boolean).join(' · ');
+    s.format,s.bitrate&&((s.hls?'标称 ':'平均 ')+(s.bitrate/1000000).toFixed(1)+' Mbps'),
+    s.latency!==undefined&&s.latency+' ms'].filter(Boolean).join(' · ');
 }
 export function ScreenWatch({viewer,group,progress,setting,sources,write,close,toggle,favorite,fromLibrary}:WatchProps){
   const [found,setFound]=useState<Line[]>([]);
@@ -196,6 +197,7 @@ export function ScreenWatch({viewer,group,progress,setting,sources,write,close,t
           </button>)}
           {!busy&&!options.length&&<p>此集暂时没有匹配的线路</p>}
         </div>
+        <small className="probeHelp">线路显示服务端抽样尺寸与等待时间。正在播放的尺寸见视频下方。</small>
       </>}
       <details><summary>连播与片头片尾</summary>
         <label><input type="checkbox" checked={setting.next} onChange={e=>write('settings',{...setting,next:e.target.checked})}/>自动播放下一集</label>

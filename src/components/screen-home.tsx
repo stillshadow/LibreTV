@@ -21,6 +21,7 @@ function Profile({member,close}:{member:Member;close:()=>void}){
     try{
       const response=await screen<{code?:string}>({action:'member',viewer:member.id,op,name:text.trim(),code:text.trim(),adopt});
       if(op==='code'){setSecret(response.code||'');return}
+      if(op==='create')toast('成员已创建，点击头像可查看并保存同步码');
       announceSessionChange();recheckSession();
     }catch(e){setError((e as Error).message)}
     finally{setLoading(false)}
