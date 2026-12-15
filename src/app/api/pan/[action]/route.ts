@@ -76,7 +76,7 @@ export async function POST(req:Request,{params}:Context){
       if(body.op==='unlink')response.cookies.delete(TRANSFER_PROOF);
       return response;
     }
-    catch(error){return json({error:safeFailure(error,'影阁暂时无法处理转存请求，请稍后重试。')},502)}
+    catch(error){return json({error:safeFailure(error,'暂时无法处理转存请求，请稍后重试。')},502)}
   }
   if(action==='library-search'){
     const query=typeof body.query==='string'?body.query.trim():'';
@@ -95,8 +95,24 @@ export async function POST(req:Request,{params}:Context){
       try{data=JSON.parse(raw)}catch{throw new PanUpstreamError('海搜返回非 JSON 响应，请在 API 调试助手中检查接口')}
       if(!data||data.code!==0||!Array.isArray(data.result?.items))throw haisouCode(data?.code);
       const items=uniqueShares((data.result.items as unknown[]).map(shareFrom).filter((item):item is PanShare=>item!==null)).slice(0,30);
-      const result=await filterValidShares(items,apiKey);
-      return json({...result,totalPages:Math.max(1,Math.min(500,Number(data.result.pagination?.totalPages)||1))});
+      const totalPages=Math.max(1,Math.min(500,Number(data.result.pagination?.totalPages)||1));
+      if(body.progressive===true){
+        const encoder=new TextEncoder();
+        let stopped=false;
+        const stream=new ReadableStream({
+          async start(controller){
+            const write=(row:unknown)=>{if(!stopped)controller.enqueue(encoder.encode(JSON.stringify(row)+'\n'))};
+            try{
+              const result=await filterValidShares(items,apiKey,undefined,share=>write({share}));
+              write({...result,totalPages});
+              if(!stopped)controller.close();
+            }catch{if(!stopped)controller.error(Error('资源校验中断'))}
+          },
+          cancel(){stopped=true}
+        });
+        return new Response(stream,{headers:{'Content-Type':'application/x-ndjson','Cache-Control':'private, no-store, no-transform','Referrer-Policy':'no-referrer'}});
+      }
+      return json({...await filterValidShares(items,apiKey),totalPages});
     }catch(error){return json({error:safeFailure(error,'海搜响应处理失败')},502)}
   }
   try{

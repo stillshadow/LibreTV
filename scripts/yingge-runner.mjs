@@ -47,7 +47,7 @@ export async function execute({task,folder},run=call){
     return {id:row.fs_id,name:row.name,size:row.size,path:row.path,folder:row.is_dir};
   }).filter(item=>item.folder||video(item.name));
   check(new Set(items.map(item=>item.id)).size===items.length);
-  if(!select&&(dir||page!==1||result.has_more||items.length!==1||items[0].folder))
+  if(task.browse===true||!select&&(dir||page!==1||result.has_more||items.length!==1||items[0].folder))
     return {phase:'choose',items,more:result.has_more};
   const item=select?items.find(entry=>entry.id===select):items[0];
   check(item&&!item.folder&&await folderId(run)===folder);
@@ -89,12 +89,14 @@ async function main(){
   };
   let last='';
   const status=s=>{if(s!==last)console.log(s);last=s};
+  let warmUntil=0;
   while(await running()){
     try{
-      const job=await post({op:'claim'});
+      const job=await post({op:'claim',browse:true});
       if(!job){status('等待影阁配对');await sleep(10000);continue}
       status('转存工具在线');
       if(job.job){
+        warmUntil=Date.now()+60000;
         status('正在处理分享');
         const result=await execute(job).catch(()=>({phase:'failed'}));
         const reply={op:'finish',job:job.job,...result};
@@ -103,7 +105,7 @@ async function main(){
           try{await post(reply);break}catch{await sleep(2000)}
         }
       }
-      await sleep(4500);
+      await sleep(Date.now()<warmUntil?950:3500);
     }catch{status('暂时无法连接影阁，稍后重试');await sleep(15000)}
   }
 }

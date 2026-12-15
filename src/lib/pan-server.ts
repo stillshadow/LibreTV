@@ -181,7 +181,7 @@ export async function searchLibrary(current:PanSession,query:string,recent:boole
 }
 export async function verifyTransferDirectory(current:PanSession,id:string,pairing=false){
   if(!validId(id)||(!pairing&&!readableLibraries(current.account.paths).includes(CLI_LIBRARY)))
-    throw new PanUpstreamError('请在影阁的百度授权页选中「我的应用数据 / bdpan / 池边影的影视小站」，可同时保留原影视库。');
+    throw new PanUpstreamError('请在百度授权页选中「我的应用数据 / bdpan / 池边影的影视小站」，可同时保留原影视库。');
   if(pairing){
     // Only after explicit pairing, check access with the website token.
     // CLI credentials and the pairing code never substitute for that grant.
@@ -189,7 +189,7 @@ export async function verifyTransferDirectory(current:PanSession,id:string,pairi
     if(data.errno!==0||!Array.isArray(data.list)||data.list.some(row=>{
       const f=fileFrom(row);
       return !f||!libraryChild(CLI_LIBRARY,CLI_LIBRARY,f);
-    }))throw new PanUpstreamError('影阁无法读取转存目录，请选择「我的应用数据 / bdpan / 池边影的影视小站」。');
+    }))throw new PanUpstreamError('无法读取转存目录，请选择「我的应用数据 / bdpan / 池边影的影视小站」。');
   }
   const meta=await baidu('/rest/2.0/xpan/multimedia',{method:'filemetas',fsids:'['+id+']',dlink:'0',access_token:current.token});
   const file=fileFrom(Array.isArray(meta.list)?meta.list[0]:null);

@@ -15,6 +15,13 @@ function cli(items){
   };
   return {calls,run};
 }
+test('browsing a single video never submits a transfer',async()=>{
+  const {calls,run}=cli([video]);
+  const result=await execute({task:{...task,browse:true},folder},run);
+  assert.equal(result.phase,'choose');
+  assert.equal(result.items[0].id,video.fs_id);
+  assert.equal(calls.some(c=>c[1]==='select'),false);
+});
 test('sends exactly one selected video to the scoped directory and waits for confirmation',async()=>{
   const {calls,run}=cli([video]);
   const result=await execute({task,folder},run);

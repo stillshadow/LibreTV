@@ -7,7 +7,7 @@ import { PanUpstreamError } from './pan-upstream';
 type Row = { account:string; device:string; folder:string; scope:string; seen:number;
   job:string; phase:string; expires:number; payload:string; result:string };
 type Selection = { id:string; name:string; folder:boolean; size:number; path:string };
-type Task = { url:string; password:string; dir:string; page:number; select:string; dest:string };
+type Task = { browse?:boolean; url:string; password:string; dir:string; page:number; select:string; dest:string };
 type Body = Record<string,unknown>;
 const hash=(text:string)=>crypto.createHash('sha256').update(text).digest('hex');
 const fail=(message:string):never=>{throw new PanUpstreamError(message)};
@@ -46,7 +46,8 @@ function task(body:Body,account:string):Task{
     ||typeof dir!=='string'||(dir&&!validPath(dir))||!Number.isInteger(page)||page<1||page>500||
     typeof select!=='string'||(select&&!validId(select)))return fail('分享链接、提取码或选集无效');
   const tag=hash(JSON.stringify([account,url,select])).slice(0,20);
-  return {url,password,dir,page,select,dest:CLI_LIBRARY+'/影阁-'+tag};
+  if(body.op==='browse'&&select)fail('查看资源不能转存');
+  return {...(body.op==='browse'?{browse:true}:{}),url,password,dir,page,select,dest:CLI_LIBRARY+'/影阁-'+tag};
 }
 function selection(item:unknown):Selection{
   const v=item as Selection;
@@ -89,14 +90,16 @@ export async function transfer(session:PanSession,body:Body){
     return {paired:true,online:online(row)};
   }
   if(!row||!granted)return fail('请先授权转存影视库并配对本机工具。');
-  if(body.op==='start'){
+  if(body.op==='start'||body.op==='browse'){
     const input=task(body,account);
     if(active(row)){
       const previous=unwrap<Task>(row.job,row.payload);
       if(JSON.stringify(previous)===JSON.stringify(input))return {job:row.job};
       return fail('另一个转存任务正在执行，请稍后再试。');
     }
-    if((!input.dir&&input.page===1)||input.select){
+    if(input.browse&&row.phase==='choose'&&row.expires>now()&&JSON.stringify(unwrap<Task>(row.job,row.payload))===JSON.stringify(input))
+      return {phase:'choose',...unwrap<Body>(row.job,row.result)};
+    if(!input.browse&&((!input.dir&&input.page===1)||input.select)){
       const file=await saved(session,input.dest);
       if(file)return {file};
     }
@@ -112,6 +115,7 @@ export async function transfer(session:PanSession,body:Body){
   if(body.op!=='poll'||!row.job||row.job!==body.job||row.expires<=now())
     return fail('任务已结束或过期，请核对影视库后再试。');
   const phase=row.phase;
+  if(phase==='upgrade')return fail('请更新配对电脑的转存工具后查看资源。未转存任何文件。');
   if(phase==='failed')return fail('百度工具未能完成操作，请检查登录、分享和空间。若已提交，请先核对影视库。');
   if(phase==='choose')return {phase,...unwrap<Body>(row.job,row.result)};
   if(phase==='submitted'||phase==='ready'){
@@ -144,10 +148,15 @@ export async function runner(token:string,body:Body){
     }
     if(row.seen<now()-15000)await db.prepare('UPDATE yingge_runner SET seen=? WHERE device=? AND scope=?').bind(now(),device,scope).run();
     if(row.phase!=='queued'||row.expires<=now())return {};
+    const task=unwrap<Task>(row.job,row.payload);
+    if(task.browse&&body.browse!==true){
+      await db.prepare("UPDATE yingge_runner SET phase='upgrade' WHERE device=? AND scope=? AND job=? AND phase='queued'").bind(device,scope,row.job).run();
+      return {};
+    }
     const claim=await db.prepare("UPDATE yingge_runner SET phase='running',expires=? WHERE device=? AND scope=? AND job=? AND phase='queued' AND expires>?")
       .bind(now()+300000,device,scope,row.job,now()).run();
     if(!claim.meta.changes)return {};
-    return {job:row.job,folder:row.folder,task:unwrap<Task>(row.job,row.payload)};
+    return {job:row.job,folder:row.folder,task};
   }
   if(body.op!=='finish'||row.job!==body.job||row.phase!=='running'||row.expires<=now())return null;
   const phase=body.phase;
@@ -156,7 +165,7 @@ export async function runner(token:string,body:Body){
     result=wrap(row.job,{items:body.items.map(selection),more:body.more===true});
   }else if(phase==='submitted'){
     const item=selection(body.item),input=unwrap<Task>(row.job,row.payload);
-    if(item.folder||(input.select&&input.select!==item.id))return null;
+    if(input.browse||item.folder||(input.select&&input.select!==item.id))return null;
     result=wrap(row.job,item);
   }else if(phase!=='failed')return null;
   await db.prepare("UPDATE yingge_runner SET phase=?,result=?,expires=?,seen=? WHERE device=? AND scope=? AND job=? AND phase='running'")

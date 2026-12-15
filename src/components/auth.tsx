@@ -93,7 +93,7 @@ export function AuthProvider({children}:{children:ReactNode}){
       <div className="library-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
         <rect x="2" y="4" width="20" height="16" rx="4"/><path d="M10 8.5v7l5.5-3.5z" strokeLinejoin="round"/>
       </svg></div>
-      <h1>影阁</h1>
+      <h1>池边影の影视小站</h1>
       {!status?<><p role="status">{error||'正在验证访问权限…'}</p>
         {error&&<button className="btn-primary" onClick={recheckSession}>重新连接</button>}</>
       :!status.passwordRequired?<p>站点尚未开放，请联系站点主人。</p>

@@ -4,8 +4,8 @@ import { Providers } from '@/components/providers';
 
 export const metadata: Metadata = {
   title: {
-    default: '影阁 · 私人影视库',
-    template: '%s - 影阁',
+    default: '池边影の影视小站',
+    template: '%s - 池边影の影视小站',
   },
   description: '使用自己的百度网盘观看影片，按账号保存进度。',
   robots: { index: false, follow: false, noarchive: true },

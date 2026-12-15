@@ -6,9 +6,27 @@ import { ThemeToggle } from './theme';
 import { CLI_LIBRARY, inLibrary } from '@/lib/pan-model';
 import type { PanAccount, PanFile, PanHistory, PanShare } from '@/lib/pan-model';
 
-async function request<T>(action:string,body?:Record<string,unknown>,query?:Record<string,string>):Promise<T>{
+async function request<T>(action:string,body?:Record<string,unknown>,query?:Record<string,string>,onShare?:(share:PanShare)=>void):Promise<T>{
   const url='/api/pan/'+action+(query?'?'+new URLSearchParams(query).toString():'');
   const res=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'}:{cache:'no-store'});
+  if(res.ok&&res.body&&res.headers.get('content-type')?.includes('application/x-ndjson')){
+    const reader=res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer='';
+    try{
+      for(;;){
+        const {value,done}=await reader.read();
+        if(done)throw Error('搜索中断，请重试');
+        buffer+=value;
+        const lines=buffer.split('\n');
+        buffer=lines.pop()||'';
+        for(const line of lines){
+          const row=JSON.parse(line);
+          if(Array.isArray(row.items))return row as T;
+          if(row.share)onShare?.(row.share);
+        }
+      }
+    }finally{reader.releaseLock()}
+  }
   const result=await res.json();
   if(!res.ok){
     if(res.status===401||res.status===409||result.code==='SITE_UNAVAILABLE')recheckSession();
@@ -88,7 +106,9 @@ export function PanHome(){
     const generation=++requestId.current;
     setSearching(true);setNotice('');setSearchFailed(false);setShares([]);setValidation(null);setKeyword(term);setTab('search');
     if(!state?.searchConfigured){setSearching(false);setSearchFailed(true);return}
-    try{const result=await request<{items:PanShare[];totalPages:number;validation?:{checked:number;valid:number;invalid:number;unknown:number};balanceInsufficient?:boolean}>('search',{account:account.id,query:term,page:nextPage,searchIn});if(generation===requestId.current){setShares(result.items);setValidation(result.validation??null);setPage(nextPage);setPages(result.totalPages);if(result.balanceInsufficient)setNotice('搜索服务暂时不可用。')}}
+    try{const result=await request<{items:PanShare[];totalPages:number;validation?:{checked:number;valid:number;invalid:number;unknown:number};balanceInsufficient?:boolean}>('search',{account:account.id,query:term,page:nextPage,searchIn,progressive:true},undefined,share=>{
+      if(generation===requestId.current)setShares(rows=>[...rows,share]);
+    });if(generation===requestId.current){setShares(rows=>rows.length===result.items.length?rows:result.items);setValidation(result.validation??null);setPage(nextPage);setPages(result.totalPages);if(result.balanceInsufficient)setNotice('搜索服务暂时不可用。')}}
     catch(e){if(generation===requestId.current){setSearchFailed(true);setNotice(msg(e))}}
     finally{if(generation===requestId.current)setSearching(false)}
   }
@@ -161,7 +181,7 @@ export function PanHome(){
   return <div className="min-h-screen bg-page text-content">
     <header className="border-b border-line sticky top-0 z-20 bg-surface/95 backdrop-blur">
       <div className="max-w-6xl mx-auto px-4 py-3 flex items-center gap-3 flex-wrap">
-        <span className="text-xl font-semibold">影阁</span>
+        <span className="text-xl font-semibold">池边影の影视小站</span>
         <div className="flex-1"/>
         <ThemeToggle/>
         <span className="text-sm text-muted truncate max-w-[42vw]">{account.name}</span>
@@ -194,7 +214,7 @@ export function PanHome(){
       {tab==='search'&&<section className="space-y-3">
         <p className="text-muted text-sm">{keyword?'“'+keyword+'” 的搜索结果':state?.searchConfigured?'搜索影视库和百度分享。请仅使用有权观看的资源。':'搜索我的影视库'}</p>
         {validation&&validation.unknown>0&&!notice&&<p className="text-sm text-muted">部分链接暂时无法确认有效性，已隐藏。</p>}
-        <PanSearch key={account.id+':'+keyword} account={account.id} roots={roots} keyword={keyword} shares={shares}
+        <PanSearch key={account.id} account={account.id} roots={roots} keyword={keyword} shares={shares}
           request={request} refreshState={refresh} size={size} play={play} open={path=>{openFolder(path);goFiles()}}/>
         {keyword&&!busy&&!searchFailed&&!shares.length&&<p className="text-muted">{validation?'本页没有确认有效的分享，可尝试下一页。':'没有找到可显示的百度网盘分享。'}</p>}
         {keyword&&!searchFailed&&<div className="flex gap-3 items-center justify-center"><button className="btn-ghost" disabled={busy||page<=1} onClick={()=>void search(keyword,page-1)}>上一页</button><span>{page} / {pages}</span><button className="btn-ghost" disabled={busy||page>=pages} onClick={()=>void search(keyword,page+1)}>下一页</button></div>}

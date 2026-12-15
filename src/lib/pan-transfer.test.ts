@@ -80,6 +80,21 @@ it('claims once, waits for actual cloud storage, then plays a private range with
   expect(media.status).toBe(206);
   expect(new Uint8Array(await media.arrayBuffer())).toEqual(new Uint8Array([2,3]));
 });
+it('lists without saving and never gives a browse job to an old runner',async()=>{
+  await pair();
+  const browse={...start,op:'browse'};
+  mock.mockResolvedValueOnce(listing(directory));
+  const old=await transfer(current,browse) as {job:string};
+  expect(await runner(token,{op:'claim'})).toEqual({});
+  await expect(transfer(current,{op:'poll',job:old.job})).rejects.toThrow('更新');
+  mock.mockResolvedValueOnce(listing(directory));
+  const {job}=await transfer(current,browse) as {job:string};
+  expect(await runner(token,{op:'claim',browse:true})).toMatchObject({job,task:{browse:true}});
+  expect(await runner(token,{op:'finish',job,phase:'submitted',item})).toBeNull();
+  await runner(token,{op:'finish',job,phase:'choose',items:[item]});
+  expect(await transfer(current,browse)).toMatchObject({phase:'choose',items:[item]});
+  await expect(transfer(current,{...browse,select:item.id})).rejects.toThrow();
+});
 it('only returns sanitized selections to the requesting account',async()=>{
   await pair();
   const {job}=await submit();
