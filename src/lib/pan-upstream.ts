@@ -3,7 +3,7 @@
  * raw bodies, exception messages or OAuth credentials in diagnostics.
  */
 export class PanUpstreamError extends Error {
-  constructor(message:string){super(message);this.name='PanUpstreamError'}
+  constructor(message:string,readonly errno?:number){super(message);this.name='PanUpstreamError'}
 }
 export function safeFailure(error:unknown,fallback:string){
   return error instanceof PanUpstreamError?error.message:fallback;
@@ -41,5 +41,6 @@ export function baiduCode(data:Record<string,unknown>,label:string){
   if(type==='invalid_client')detail='，请检查 AppKey 与 SecretKey';
   else if(type==='invalid_grant'||type==='redirect_uri_mismatch')detail='，请检查回调地址并重新授权';
   else if(code===-6||type==='invalid_scope'||type==='invalid_token')detail='，请确认网盘权限并重新授权';
-  throw new PanUpstreamError(label+'被拒绝'+(code?'（errno='+code+'）':'')+(type?'（'+type+'）':'')+detail);
+  else if(code===-9)detail='，当前账号找不到该目录或文件，请核对保存位置';
+  throw new PanUpstreamError(label+'被拒绝'+(code?'（errno='+code+'）':'')+(type?'（'+type+'）':'')+detail,code);
 }

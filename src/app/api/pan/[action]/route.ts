@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { readAccess, verified } from '@/lib/private-access';
-import { shareFrom, validId, validPath, progressFrom, libraryRoot, readableLibraries, inLibrary } from '@/lib/pan-model';
+import { shareFrom, validId, validPath, progressFrom, libraryRoot, inLibrary } from '@/lib/pan-model';
+import { libraryState, searchLibrary, LIBRARY_PROOF, TRANSFER_PROOF, rememberTransfer } from '@/lib/pan-server';
+import { transfer } from '@/lib/pan-transfer';
 import { PanUpstreamError, upstream, safeFailure, haisouCode } from '@/lib/pan-upstream';
 import { filterValidShares, uniqueShares } from '@/lib/pan-validation';
 import type { PanShare } from '@/lib/pan-model';
@@ -24,10 +26,7 @@ export async function GET(req:Request,{params}:Context){
   const unauthorized=await denied(req);
   if(unauthorized)return ['login','callback'].includes(action)?back(req,'请重新验证站点密码'):unauthorized;
   if(action==='state'){
-    const current=session(req);
-    const root=current?libraryRoot(current.account.paths):null;
-    // Do not send other authorized directories to the browser.
-    return json({configured:configured(),searchConfigured:!!process.env.HAISOU_API_KEY,account:current?{...current.account,paths:readableLibraries(current.account.paths)}:null,libraryRoot:root,canCreate:!!current?.account.paths.includes('/')});
+    return libraryState(req,session(req));
   }
   if(action==='login'){
     if(!configured())return back(req,'百度网盘开放平台尚未配置');
@@ -40,7 +39,7 @@ export async function GET(req:Request,{params}:Context){
     try{
       const current=await exchange(code,state),res=back(req);
       const token=seal(current,req);if(token.length>3800)throw new PanUpstreamError('授权数据过长，请减少授权目录');
-      res.cookies.set(SESSION,token,{...cookieOptions,maxAge:Math.floor((current.expires-Date.now())/1000)});res.cookies.delete(STATE);return res;
+      res.cookies.set(SESSION,token,{...cookieOptions,maxAge:Math.floor((current.expires-Date.now())/1000)});res.cookies.delete(STATE);res.cookies.delete(LIBRARY_PROOF);res.cookies.delete(TRANSFER_PROOF);return res;
     }catch(error){const res=back(req,safeFailure(error,'百度授权完成后保存会话失败，请检查站点配置'));res.cookies.delete(STATE);return res}
   }
   const current=session(req);
@@ -69,7 +68,22 @@ export async function POST(req:Request,{params}:Context){
   try{const text=await req.text();if(text.length>16000)return json({error:'请求过大'},413);body=JSON.parse(text);if(!body||typeof body!=='object'||Array.isArray(body))throw Error()}catch{return json({error:'无效请求'},400)}
   const current=session(req);if(!current)return json({error:'请先登录百度网盘'},401);
   if(body.account!==current.account.id)return json({error:'账号已切换，请刷新页面'},409);
-  if(action==='logout'){const res=json({ok:true});res.cookies.delete(SESSION);res.cookies.delete(STATE);return res}
+  if(action==='logout'){const res=json({ok:true});res.cookies.delete(SESSION);res.cookies.delete(STATE);res.cookies.delete(LIBRARY_PROOF);res.cookies.delete(TRANSFER_PROOF);return res}
+  if(action==='transfer'){
+    try{
+      const response=json(await transfer(current,body));
+      if(body.op==='pair'||body.op==='restore')rememberTransfer(req,response,current.expires);
+      if(body.op==='unlink')response.cookies.delete(TRANSFER_PROOF);
+      return response;
+    }
+    catch(error){return json({error:safeFailure(error,'无法连接转存服务，请检查目录和配对状态。')},502)}
+  }
+  if(action==='library-search'){
+    const query=typeof body.query==='string'?body.query.trim():'';
+    if(!query||query.length>100)return json({error:'请输入搜索关键词'},400);
+    try{return json(await searchLibrary(current,query,body.recent===true))}
+    catch(error){return json({error:safeFailure(error,'暂时无法搜索影视库')},502)}
+  }
   if(action==='search'){
     const query=typeof body.query==='string'?body.query.trim():'',page=Number(body.page||1);
     if(!query||query.length>100||!Number.isInteger(page)||page<1||page>500)return json({error:'关键词或页码无效'},400);

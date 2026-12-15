@@ -70,6 +70,14 @@ try {
   const siteA=await login(password),siteB=await login(password);
   assert.notEqual(siteA,siteB);
   const a=identity('9007199254740992',siteA),b=identity('9007199254740993',siteB);
+  assert.equal((await post('/api/pan/transfer',{op:'status',account:a.id},b.cookie)).status,409);
+  const deviceState=await post('/api/pan/transfer',{op:'status',account:a.id},a.cookie);
+  assert.equal(deviceState.status,200);
+  assert.equal((await deviceState.json()).paired,false);
+  assert.equal((await post('/api/runner',{op:'claim'},a.cookie)).status,403);
+  const unknown=await call('/api/runner',{method:'POST',body:JSON.stringify({op:'claim'}),
+    headers:{authorization:'Bearer '+'a'.repeat(64),'content-type':'application/json'}});
+  assert.equal(unknown.status,403);
   const state=async cookie=>(await get('/api/pan/state',cookie)).json();
   assert.equal((await state(siteA)).account,null);
   assert.equal((await state(siteB+'; '+a.pan)).account,null);

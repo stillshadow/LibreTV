@@ -2,11 +2,14 @@ import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { SESSION_COOKIE } from './auth';
+import { DEFAULT_LIBRARY, libraryGrants, readableLibraries, type PanFile } from './pan-model';
 import { PanUpstreamError, upstream, baiduCode } from './pan-upstream';
-import { CLI_LIBRARY, baiduMedia, fileFrom, parseBaidu, validId, validPath, videoName, libraryRoot, readRoot, inLibrary, libraryChild, type PanAccount, type PanHistory } from './pan-model';
+import { CLI_LIBRARY, baiduMedia, fileFrom, parseBaidu, validId, videoName, libraryRoot, readRoot, inLibrary, libraryChild, type PanAccount, type PanHistory } from './pan-model';
 
 export const SESSION = 'yingge_pan';
 export const STATE = 'yingge_oauth_state';
+export const LIBRARY_PROOF = 'yingge_library';
+export const TRANSFER_PROOF = 'yingge_transfer';
 const PAN = 'https://pan.baidu.com';
 export const callback = () => process.env.BAIDU_REDIRECT_URI || 'https://tv.stillshadow.com/api/pan/callback';
 export const configured = () => Boolean(process.env.BAIDU_APP_KEY && process.env.BAIDU_APP_SECRET && process.env.PROXY_SECRET);
@@ -15,7 +18,15 @@ export const json = (body:unknown,status=200) => NextResponse.json(body,{status,
 export function cookie(req:Request,name:string) {
   return (req.headers.get('cookie') || '').split(';').map(s=>s.trim()).find(s=>s.startsWith(name+'='))?.slice(name.length+1);
 }
-type PanSession = { token:string; expires:number; account:PanAccount };
+export type PanSession = { token:string; expires:number; account:PanAccount; readOnly?:boolean; grantIssue?:'ambiguous'|'unrelated' };
+// A late directory check must never overwrite the OAuth cookie after a logout
+// or account switch. Bind the read-only result to this exact encrypted session.
+function proof(req:Request,root=DEFAULT_LIBRARY){
+  return crypto.createHmac('sha256',key()).update('library:'+root+':'+cookie(req,SESSION)).digest('hex');
+}
+export function rememberTransfer(req:Request,res:NextResponse,expires:number){
+  res.cookies.set(TRANSFER_PROOF,proof(req,CLI_LIBRARY),{...cookieOptions,maxAge:Math.floor((expires-Date.now())/1000)});
+}
 function key() {
   if (!process.env.PROXY_SECRET) throw Error('站点未配置安全密钥');
   return crypto.createHash('sha256').update('yingge-pan-v1:'+process.env.PROXY_SECRET).digest();
@@ -41,6 +52,14 @@ export function session(req:Request):PanSession|null {
     cipher.setAuthTag(bytes.subarray(12,28));
     const value=JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)),cipher.final()]).toString('utf8')) as PanSession;
     if(!value.token||value.expires<=Date.now()||!/^[a-f0-9]{64}$/.test(value.account?.id))return null;
+    value.account.paths=libraryGrants(value.account.paths);
+    if(!value.grantIssue&&!value.account.paths.length&&cookie(req,LIBRARY_PROOF)===proof(req)){
+      value.account.paths=[DEFAULT_LIBRARY];
+      value.readOnly=true;
+    }
+    if(cookie(req,TRANSFER_PROOF)===proof(req,CLI_LIBRARY)&&!value.account.paths.includes(CLI_LIBRARY)){
+      value.account.paths.push(CLI_LIBRARY);
+    }
     return value;
   }catch{return null}
 }
@@ -67,9 +86,38 @@ export async function exchange(code:string,state:string):Promise<PanSession> {
   const info=accountReply.data&&typeof accountReply.data==='object'?accountReply.data as Record<string,unknown>:accountReply;
   baiduCode(info,'百度账号信息');
   const uk=String(info.uk||'');if(!validId(uk))throw new PanUpstreamError('百度账号信息缺少有效用户 ID');
-  const paths=data.authorized_paths||reply.authorized_paths;
-  const allowed=Array.isArray(paths)?paths.filter(validPath).slice(0,20):[];
-  return {token,expires:Date.now()+Math.min(seconds,30*86400)*1000,account:{id:accountId(uk),name:String(info.netdisk_name||info.baidu_name||'百度网盘用户').slice(0,128),membership:Number(info.vip_type)||0,paths:allowed}};
+  const paths=Array.isArray(data.authorized_paths)?data.authorized_paths:reply.authorized_paths;
+  const grants=libraryGrants(paths);
+  // Select before limiting cookie size. Retain ambiguity, never pick an arbitrary directory.
+  const allowed=grants.includes('/')?['/',...grants.filter(p=>p===CLI_LIBRARY)]:readableLibraries(grants);
+  const grantIssue=allowed.length||!grants.length?undefined:grants.some(p=>p.endsWith(DEFAULT_LIBRARY))?'ambiguous':'unrelated';
+  return {token,grantIssue,expires:Date.now()+Math.min(seconds,30*86400)*1000,account:{id:accountId(uk),name:String(info.netdisk_name||info.baidu_name||'百度网盘用户').slice(0,128),membership:Number(info.vip_type)||0,paths:allowed}};
+}
+export async function libraryState(req:Request,current:PanSession|null){
+  let libraryError='',checked=false;
+  if(current&&!current.grantIssue&&!current.account.paths.length){
+    // Legacy sessions dropped encoded or slash-terminated grants. Only try
+    // the canonical directory with this user's token, never list '/'.
+    try{
+      const data=await baidu('/rest/2.0/xpan/file',{method:'list',dir:DEFAULT_LIBRARY,start:'0',limit:'1',access_token:current.token});
+      if(data.errno!==0||!Array.isArray(data.list)||data.list.some(row=>{
+        const file=fileFrom(row);
+        return !file||!libraryChild(DEFAULT_LIBRARY,DEFAULT_LIBRARY,file);
+      }))throw new PanUpstreamError('未能确认专属目录，请稍后重新检测。');
+      current.account.paths=[DEFAULT_LIBRARY];current.readOnly=true;checked=true;
+    }catch(error){
+      libraryError=error instanceof PanUpstreamError?error.message:'暂时无法检测影视库，请稍后重试。';
+    }
+  }
+  const paths=current?.account.paths??[],root=libraryRoot(paths);
+  if(current&&!root&&!libraryError)libraryError=current.grantIssue==='ambiguous'||paths.filter(p=>p.endsWith(DEFAULT_LIBRARY)).length>1
+    ?'已授权多个同名影视库，请只选择要使用的那个文件夹。'
+    :'已登录百度网盘，但授权清单中没有「池边影的影视小站」。请选中这个文件夹本身。';
+  const response=json({configured:configured(),searchConfigured:!!process.env.HAISOU_API_KEY,
+    account:current?{...current.account,paths:readableLibraries(paths)}:null,
+    libraryRoot:root,libraryError,readOnly:!!current?.readOnly,canCreate:paths.includes('/')});
+  if(checked&&current)response.cookies.set(LIBRARY_PROOF,proof(req),{...cookieOptions,maxAge:Math.floor((current.expires-Date.now())/1000)});
+  return response;
 }
 function rootFor(current:PanSession){
   const root=libraryRoot(current.account.paths);
@@ -92,9 +140,64 @@ export async function listFiles(current:PanSession,dir:string,page:number) {
   if(!Array.isArray(data.list))throw Error('网盘目录读取失败');
   return {files:data.list.map(fileFrom).filter(file=>file&&libraryChild(root,target,file)&&(file.folder||videoName(file.name))),more:data.list.length===100,root};
 }
+// Search only the dedicated directories. A newly saved share may not be
+// indexed yet, so include a direct listing on return from the save page.
+export async function searchLibrary(current:PanSession,query:string,recent:boolean){
+  const roots=readableLibraries(current.account.paths);
+  if(!roots.length)throw new PanUpstreamError('尚未连接影视库，请在「我的影视库」检测目录。');
+  const term=query.toLowerCase();
+  let key='';
+  for(const char of query){
+    if(Buffer.byteLength(key+char)>30)break;
+    key+=char;
+  }
+  const results=await Promise.allSettled(roots.map(async root=>{
+    const get=async(params:Record<string,string>,direct:boolean)=>{
+      const data=await baidu('/rest/2.0/xpan/file',{...params,dir:root,access_token:current.token});
+      if(!Array.isArray(data.list))throw new PanUpstreamError('百度未返回目录列表');
+      return data.list.map(fileFrom).filter((file):file is PanFile=>!!file&&
+        (direct?libraryChild(root,root,file):inLibrary(root,file.path))&&(file.folder||videoName(file.name)));
+    };
+    const list=()=>get({method:'list',order:'time',desc:'1',start:'0',limit:'100'},true);
+    if(recent)return {items:(await list()).slice(0,12),limited:false};
+    const matches=(file:PanFile)=>file.name.toLowerCase().includes(term);
+    try{
+      const found=(await get({method:'search',key,recursion:'1',num:'500'},false)).filter(matches);
+      if(found.length)return {items:found,limited:found.length>=500};
+    }catch{
+      return {items:(await list()).filter(matches),limited:true};
+    }
+    return {items:(await list()).filter(matches),limited:false};
+  }));
+  const files=new Map<string,PanFile>();
+  let limited=false;
+  for(const result of results){
+    if(result.status==='rejected'){limited=true;continue}
+    limited ||= result.value.limited;
+    for(const file of result.value.items)files.set(file.id,file);
+  }
+  if(results.every(r=>r.status==='rejected'))throw results[0].reason;
+  return {items:[...files.values()].slice(0,100),limited:limited||files.size>100};
+}
+export async function verifyTransferDirectory(current:PanSession,id:string,pairing=false){
+  if(!validId(id)||(!pairing&&!readableLibraries(current.account.paths).includes(CLI_LIBRARY)))
+    throw new PanUpstreamError('请在影阁的百度授权页选中「我的应用数据 / bdpan / 池边影的影视小站」，可同时保留原影视库。');
+  if(pairing){
+    // Only after explicit pairing, check access with the website token.
+    // CLI credentials and the pairing code never substitute for that grant.
+    const data=await baidu('/rest/2.0/xpan/file',{method:'list',dir:CLI_LIBRARY,start:'0',limit:'1',access_token:current.token});
+    if(data.errno!==0||!Array.isArray(data.list)||data.list.some(row=>{
+      const f=fileFrom(row);
+      return !f||!libraryChild(CLI_LIBRARY,CLI_LIBRARY,f);
+    }))throw new PanUpstreamError('影阁无法读取转存目录，请选择「我的应用数据 / bdpan / 池边影的影视小站」。');
+  }
+  const meta=await baidu('/rest/2.0/xpan/multimedia',{method:'filemetas',fsids:'['+id+']',dlink:'0',access_token:current.token});
+  const file=fileFrom(Array.isArray(meta.list)?meta.list[0]:null);
+  if(!file?.folder||file.id!==id||file.path!==CLI_LIBRARY)throw new PanUpstreamError('两端未能核对同一影视库，请确认百度账号和目录。');
+}
 async function libraryVideo(current:PanSession,id:string,download:boolean){
   const primary=rootFor(current);
-  if(!download&&primary===CLI_LIBRARY)throw Error('转存影视库为只读目录');
+  if(!download&&(primary===CLI_LIBRARY||current.readOnly))throw Error('此影视库为只读目录');
   const meta=await baidu('/rest/2.0/xpan/multimedia',{method:'filemetas',fsids:'['+id+']',dlink:download?'1':'0',access_token:current.token});
   const row=Array.isArray(meta.list)?meta.list[0]:null,file=fileFrom(row);
   if(!file||file.id!==id||file.folder||!videoName(file.name)||!inLibrary(download?readRoot(current.account.paths,file.path):primary,file.path))throw Error('该文件不存在或不属于影视库');

@@ -5,7 +5,7 @@ import { POST as auth } from '@/app/api/auth/route';
 import { POST as owner } from '@/app/api/owner/route';
 import { GET, POST } from '@/app/api/pan/[action]/route';
 import { SESSION_COOKIE, signSession } from './auth';
-import { accountId, SESSION, STATE, seal } from './pan-server';
+import { accountId, SESSION, STATE, seal, LIBRARY_PROOF, exchange } from './pan-server';
 import { LIBRARY_NAME } from './pan-model';
 import { readAccess, sessionScope } from './private-access';
 
@@ -90,7 +90,7 @@ it('refuses mismatched reads, progress, deletion, search and signout before cont
     const response=await GET(request('/api/pan/'+action+'?id=1&account='+other.id,user.cookie),context(action));
     expect(response.status).toBe(409);
   }
-  for(const action of ['progress','remove-history','logout','search','delete-video','create-library']){
+  for(const action of ['progress','remove-history','logout','search','delete-video','create-library','library-search','transfer']){
     const response=await POST(request('/api/pan/'+action,user.cookie,{account:other.id}),context(action));
     expect(response.status).toBe(409);
   }
@@ -100,6 +100,41 @@ it('never reuses a grant after it expires',async()=>{
   const user=pan(await site(),'1',Date.now()-1);
   const result=await GET(request('/api/pan/media?id=1&account='+user.id,user.cookie),context('media'));
   expect(result.status).toBe(401);
+});
+it('recovers grants after encoding, trailing slashes and long unrelated lists without storing unrelated paths',async()=>{
+  for(const path of [primary+'/',encodeURIComponent(primary),'/'+encodeURIComponent(LIBRARY_NAME)]){
+    const authorized_paths=[...Array.from({length:25},(_,i)=>'/notes'+i),path];
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(Response.json({data:{access_token:'demo',expires_in:120,authorized_paths}}))
+      .mockResolvedValueOnce(Response.json({uk:1})));
+    expect((await exchange('code','state')).account.paths).toEqual([primary]);
+  }
+});
+it('recovers an old empty grant through one scoped read, never a create or delete, and cannot reuse proof across logins',async()=>{
+  const login=await site(),account={id:accountId('1'),name:'test',membership:0,paths:[]};
+  const make=()=>login+'; '+SESSION+'='+seal({token:'mock',expires:Date.now()+60000,account},request('/',login));
+  const previous=make();
+  const fetcher=vi.fn().mockResolvedValueOnce(Response.json({errno:0,list:[]}))
+    .mockResolvedValueOnce(Response.json({errno:-9}));
+  vi.stubGlobal('fetch',fetcher);
+  const state=(cookie:string)=>GET(request('/api/pan/state',cookie),context('state'));
+  const result=await state(previous);
+  expect(await result.json()).toMatchObject({libraryRoot:primary,canCreate:false,readOnly:true});
+  expect(new URL(fetcher.mock.calls[0][0]).searchParams.get('dir')).toBe(primary);
+  const proof=result.headers.getSetCookie().find(v=>v.startsWith(LIBRARY_PROOF+'='))!.split(';')[0];
+  const recovered=previous+'; '+proof;
+  expect((await (await state(recovered)).json()).libraryRoot).toBe(primary);
+  const deletion=await POST(request('/api/pan/delete-video',recovered,{account:account.id,id,path:file.path,confirm:true}),context('delete-video'));
+  expect(deletion.ok).toBe(false);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(await (await state(make()+'; '+proof)).json()).toMatchObject({libraryRoot:null,libraryError:expect.stringContaining('-9')});
+});
+it('filters recursive library search to authorized videos and folders and preserves IDs for playback',async()=>{
+  const user=pan(await site(),'1');
+  const fetcher=vi.fn().mockResolvedValueOnce(Response.json({errno:0,list:[file,{...file,path:'/other/clip.mp4'},{...file,path:primary+'/clip.pdf'}]}));
+  vi.stubGlobal('fetch',fetcher);
+  const result=await POST(request('/api/pan/library-search',user.cookie,{account:user.id,query:'clip'}),context('library-search'));
+  expect((await result.json()).items).toEqual([{name:'clip.mp4',size:3,id,path:file.path,folder:false}]);
+  expect(new URL(fetcher.mock.calls[0][0]).searchParams.get('dir')).toBe(primary);
 });
 it('serves authenticated byte ranges without leaking provider headers, URLs or tokens',async()=>{
   const user=pan(await site(),'1');

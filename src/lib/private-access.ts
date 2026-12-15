@@ -12,7 +12,7 @@ type Store = { prepare(query: string): Statement };
 const initial: Access = { revision: 'initial', verifier: null, changed: 0 };
 const storageRequired = () => process.env.YINGGE_ACCESS_D1 === '1' || !!process.env.YINGGE_OWNER_FINGERPRINT;
 
-async function database(): Promise<Store> {
+export async function database(): Promise<Store> {
   const { env } = await getCloudflareContext({ async: true });
   const db = (env as unknown as { HISTORY_DB?: Store }).HISTORY_DB;
   if (!db) throw Error('站点访问设置不可用');

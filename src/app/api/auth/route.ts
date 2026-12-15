@@ -1,5 +1,5 @@
 import { SESSION_COOKIE, checkRateLimit, signSession, clearRateLimit } from '@/lib/auth';
-import { SESSION, STATE, json } from '@/lib/pan-server';
+import { SESSION, STATE, LIBRARY_PROOF, TRANSFER_PROOF, json } from '@/lib/pan-server';
 import { accepts, hasPassword, readAccess, sessionScope, verified } from '@/lib/private-access';
 
 export const runtime = 'nodejs';
@@ -12,7 +12,7 @@ function cookieOptions(req: Request) {
 }
 function clearPan(req: Request) {
   const response=json({success:true});
-  for(const name of [SESSION,STATE]) response.cookies.set(name,'',{...cookieOptions(req),maxAge:0});
+  for(const name of [SESSION,STATE,LIBRARY_PROOF,TRANSFER_PROOF]) response.cookies.set(name,'',{...cookieOptions(req),maxAge:0});
   return response;
 }
 function external(req: Request) {

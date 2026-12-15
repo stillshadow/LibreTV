@@ -48,6 +48,22 @@ export function progressFrom(value: unknown): Omit<PanHistory,'updated'> | null 
 }
 
 export const LIBRARY_NAME='池边影的影视小站';
+export const DEFAULT_LIBRARY='/'+LIBRARY_NAME;
+// Normalize provider grants only. File paths and browser input stay literal.
+export function libraryGrants(value:unknown):string[]{
+  if(!Array.isArray(value))return [];
+  const paths=new Set<string>();
+  for(const entry of value){
+    if(typeof entry!=='string')continue;
+    let path=entry;
+    if(/^%2f/i.test(path)||path.toLowerCase().endsWith(encodeURIComponent(LIBRARY_NAME).toLowerCase())){
+      try{path=decodeURIComponent(path)}catch{continue}
+    }
+    if(path!=='/')path=path.replace(/\/+$/,'');
+    if(validPath(path))paths.add(path);
+  }
+  return [...paths];
+}
 /** Only a deliberately named cinema directory, or its canonical root location
  * under an explicitly authorized root, can become a library. Never select the
  * user's first arbitrary authorized folder (it may contain unrelated projects). */
