@@ -85,6 +85,28 @@ describe('CMS detail lookups',()=>{
     send.mockResolvedValueOnce(reply({films:[detailed]}));
     expect(await lines(viewer,{...film},new AbortController().signal)).toEqual(items);
   });
+  it('restores the matching film credit and summary without saving short-lived artwork credentials',async()=>{
+    const stored={...film};
+    send.mockResolvedValueOnce(reply({films:[{...detailed,poster:'/api/media?t=expired',summary:'电影介绍',credit:'创作团队'}]}));
+    await lines(viewer,stored,new AbortController().signal);
+    expect(stored).toMatchObject({summary:'电影介绍',credit:'创作团队'});
+    expect(stored.poster).toBeUndefined();
+  });
+  it('reuses a technical preview until expiry and requests a new measurement on refresh',async()=>{
+    const signal=new AbortController().signal,episode={...items[0].episodes[0],
+      sample:{width:1920,height:1080,measured:true,cached:true,until:Date.now()+60000}};
+    const o={line:items[0],episode};
+    invalidateSamples(viewer,film);
+    expect((await sample(viewer,film,o,signal)).width).toBe(1920);
+    expect(send).not.toHaveBeenCalled();
+    send.mockResolvedValueOnce(reply({measured:true,width:3840,height:2160}));
+    expect((await sample(viewer,film,o,signal,true)).width).toBe(3840);
+    expect(request(0).fresh).toBe(true);
+    invalidateSamples(viewer,film);episode.sample.until=Date.now()-1;
+    send.mockResolvedValueOnce(reply({measured:true,width:1280,height:720}));
+    expect((await sample(viewer,film,o,signal)).width).toBe(1280);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
   it('never substitutes a mismatched episode, source or remake',async()=>{
     send.mockResolvedValueOnce(reply({films:[detailed,{...detailed,source:'b',year:'2018'},{...detailed,title:'山谷2',year:'2018'}]}));
     expect(await lines(viewer,{...film,year:'2018'},new AbortController().signal)).toEqual([]);

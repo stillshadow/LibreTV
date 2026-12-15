@@ -32,7 +32,13 @@ export async function lines(viewer:string,film:Film,signal:AbortSignal):Promise<
   // fill those gaps only for the very same provider, record and title.
   const match=result.find(row=>row.source===film.source&&row.id===film.id&&
     cleanTitle(film.title)===cleanTitle(row.title)&&(!row.year||!film.year||row.year===film.year));
-  if(match?.lines)film.lines=match.lines;
+  if(match?.lines){
+    film.lines=match.lines;
+    // Saved items deliberately omit artwork tokens and descriptions.
+    // Restore attribution from the authenticated detail response on replay.
+    if(match.credit)film.credit=match.credit;
+    if(match.summary)film.summary=match.summary;
+  }
   return match?.lines||[];
 }
 const cache=new Map<string,{value:Sample;until:number}>();

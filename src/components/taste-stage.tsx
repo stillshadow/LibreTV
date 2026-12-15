@@ -140,6 +140,7 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
         </button>
       </div>
     </div>
+    <div className="posterViewport">
     <div className="posterField" ref={wall} data-count={batch.length} aria-label="推荐电影">
       {batch.map(({film:f},i)=><div className="floater" key={f.key} style={{'--order':i} as CSSProperties}>
         <button className="floatCard" data-wide={f.poster?.startsWith('/stills/')&&!f.poster.includes('poster.')} data-picked={f.key===film?.key}
@@ -167,6 +168,7 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
           <p>{sources.length?'换个类型试试，也可以直接搜索片名。':'请联系站长启用片源。'}</p>
           {!!sources.length&&<button onClick={browse}>去找片</button>}
         </div>)}
+    </div>
     </div>
     <div id="tasteDetail" className="tasteDetail">
       {film&&<>

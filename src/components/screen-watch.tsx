@@ -157,6 +157,8 @@ export function ScreenWatch({viewer,group,progress,setting,sources,write,close,t
     setRound(v=>v+1);
   }
   const problem=lastError||(!busy&&!found.length?'暂未找到可播放线路':!busy&&index===-1?'没有找到之前观看的同一集，请手动选集。':'');
+  const detail=group.versions.find(f=>f.id===group.id&&f.source===group.source);
+  const credit=group.credit||detail?.credit;
   return <section className="watchGrid">
     <header className="watchHeader">
       <button onClick={close}><Icon name="chevronDown" className="h-4 w-4 rotate-90"/>返回</button>
@@ -180,8 +182,8 @@ export function ScreenWatch({viewer,group,progress,setting,sources,write,close,t
         {initial.current&&<span>上次看到 {initial.current.label} · {formatTime(initial.current.time)}</span>}
         <button onClick={refresh} title="更新播放地址"><Icon name="refresh"/>刷新线路</button>
       </div>
-      <p className="synopsis">{group.summary}</p>
-      {group.credit&&<FilmCredit credit={group.credit}/>}
+      <p className="synopsis">{group.summary||detail?.summary}</p>
+      {credit&&<FilmCredit credit={credit}/>}
       {sources.some(s=>s.kind==='collection'&&s.id===group.source)&&<a href="/open-films.txt" target="_blank" rel="noreferrer">开放电影署名与许可 ↗</a>}
     </div>
     <aside className="watchPanel">
