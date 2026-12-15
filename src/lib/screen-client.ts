@@ -21,8 +21,8 @@ export async function parallel<T>(items:T[],count:number,signal:AbortSignal,proc
     while(!signal.aborted&&next<items.length)await process(items[next++]);
   }));
 }
-export async function films(viewer:string,source:string,query:string,signal:AbortSignal,id?:string){
-  const result=await screen<{films:Film[]}>({action:'films',viewer,source,query,id},signal);
+export async function films(viewer:string,source:string,query:string,signal:AbortSignal,id?:string,fresh=false){
+  const result=await screen<{films:Film[]}>({action:'films',viewer,source,query,id,fresh},signal);
   return result.films;
 }
 export async function lines(viewer:string,film:Film,signal:AbortSignal):Promise<Line[]>{
@@ -45,18 +45,20 @@ export function invalidateSamples(viewer:string,film?:Film){
 export function cacheSample(viewer:string,film:Film,item:Option,value:Sample){
   if(cache.size>=600)cache.delete(cache.keys().next().value!);
   const key=probeKey(viewer,film,item);
-  cache.set(key,{value,until:Date.now()+(value.failed?45000:value.measured?3600000:180000)});
+  cache.set(key,{value,until:Math.min(value.until||Infinity,Date.now()+(value.failed?45000:value.measured?3600000:180000))});
   return value;
 }
-export async function sample(viewer:string,film:Film,item:Option,signal:AbortSignal):Promise<Sample>{
+export async function sample(viewer:string,film:Film,item:Option,signal:AbortSignal,fresh=false):Promise<Sample>{
   const key=probeKey(viewer,film,item),hit=cache.get(key);
   if(hit&&hit.until>Date.now())return hit.value;
+  const previous=item.episode.sample;
+  if(!fresh&&previous?.until&&previous.until>Date.now())return previous;
   const token=item.episode.ticket;
   // Probes are shared by the poster and the player. A cancelled search must
   // not interrupt another consumer that has already started playback.
   if(signal.aborted)throw signal.reason;
   if(!active.has(token)){
-    const promise=screen<Sample>({action:'measure',viewer,ticket:token})
+    const promise=screen<Sample>({action:'measure',viewer,ticket:token,fresh})
       .then(value=>cacheSample(viewer,film,item,value))
       .finally(()=>active.delete(token));
     active.set(token,promise);

@@ -1,11 +1,14 @@
 'use client';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {badge,defaults,distribute,formatTime,groupFilms,tier,saved,type View,type Entry,type Group,type Film,type Setting,
+import {badge,issues,defaults,distribute,formatTime,groupFilms,tier,saved,type View,type Entry,type Group,type Film,type Setting,
   type Progress,type SavedFilm,type Sample,type Member} from '@/lib/screen';
-import {Diary,films,invalidateSamples,lines,loadView,parallel,sample,screen,type Write} from '@/lib/screen-client';
+import {Diary,films,invalidateSamples,loadView,parallel,screen,type Write} from '@/lib/screen-client';
 import {announceSessionChange,recheckSession,useAuth} from './auth';
 import {useToast} from './toast';
 import {Icon} from './icon';
+import {Inspector,resultAction} from '@/lib/screen-inspect';
+import {PictureCredits} from './film-credit';
+import {TasteStage} from './taste-stage';
 import {ScreenWatch} from './screen-watch';
 
 function Profile({member,close}:{member:Member;close:()=>void}){
@@ -32,7 +35,7 @@ function Profile({member,close}:{member:Member;close:()=>void}){
       <button aria-label="关闭" onClick={close}><Icon name="close"/></button></div>
     {mode==='main'?<>
       <div className="person"><span className="avatar">{member.name[0]}</span><strong>{member.name}</strong></div>
-      <p>{member.guest?'访客记录只属于本次站点登录。创建成员后，可在手机和电脑间同步。':'观看进度、收藏、搜索记录和播放偏好仅在本成员的设备间同步。'}</p>
+      <p>{member.guest?'访客记录只属于本次站点登录。创建成员后，可在手机和电脑间同步。':'选片偏好、观看进度、收藏和搜索记录仅在本成员的设备间同步。'}</p>
       {!member.guest&&(!secret?<button className="mainAction" disabled={loading} onClick={()=>submit('code')}>查看我的同步码</button>:
         <div className="shareCode">
           <code>{secret}</code>
@@ -80,7 +83,7 @@ export function ScreenHome(){
             ()=>toast('其他设备已更新，已保留云端记录','info'));
         }
         setFailure(false);
-        const key=JSON.stringify(result.sources);
+        const key=JSON.stringify([result.sources,result.ai]);
         if(key!==signature){signature=key;setView(result)}
         diary.current?.sync(result.entries);
       }catch{if(!closed)setFailure(true)}
@@ -100,12 +103,12 @@ export function ScreenHome(){
   const write=useCallback<Write>((key,value)=>diary.current?.write(key,value),[]);
   return <main className="cinema">
     {view?<Library view={view} rows={rows} write={write} status={failure?'离线，恢复连接后同步':pending?'同步中':'已同步'}/>:
-    <div className="waitState" role="status">{failure?<><p>未能读取成员和片源</p><button onClick={()=>setAttempt(n=>n+1)}>重新连接</button></>:'正在打开影阁…'}</div>}
+    <div className="waitState" role="status">{failure?<><p>未能读取成员和片源</p><button onClick={()=>setAttempt(n=>n+1)}>重新连接</button></>:'正在打开池边影的影视小站…'}</div>}
   </main>;
 }
 
-type Page='home'|'play'|'fav';
-const pages=[['home','首页'],['play','观看记录'],['fav','收藏']] as const;
+type Page='home'|'browse'|'play'|'fav';
+const pages=[['home','为你推荐'],['browse','找片'],['play','观看记录'],['fav','收藏']] as const;
 function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;status:string}){
   const {member,sources}=view;
   const [profile,setProfile]=useState(false),[page,setPage]=useState<Page>('home');
@@ -113,6 +116,8 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
   const [query,setQuery]=useState(''),[reload,setReload]=useState(0);
   const [found,setFound]=useState<Film[]>([]),[count,setCount]=useState(0),[errors,setErrors]=useState(0);
   const [quality,setQuality]=useState(0),[limit,setLimit]=useState(24);
+  const [checking,setChecking]=useState(false);
+  const inspector=useRef<Inspector|null>(null),force=useRef(false);
   const [samples,setSamples]=useState<Record<string,Sample>>({});
   const [searching,focus]=useState(false);
   const form=useRef<HTMLFormElement>(null),scroll=useRef(0);
@@ -127,16 +132,21 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
       const exact=Number(b.title===query)-Number(a.title===query);
       if(exact)return exact;
     }
-    return tier(samples[b.key])-tier(samples[a.key]);
+    return 0;
   }),[groups,query,samples,quality]);
-  const loading=count<sources.length;
-  function search(q:string){
-    q=q.trim();setFound([]);setSamples({});setInput(q);setQuery(q);setQuality(0);setPage('home');setReload(n=>n+1);
-    focus(false);if(q)write('query:'+q,q);
+  const loading=page==='browse'&&count<sources.length;
+  const action=resultAction(groups.length,results.length,limit,quality>0,loading,checking);
+  const browsing=page==='browse';
+  const key=member.id;
+  function search(q:string,fresh=false){
+    force.current=fresh;
+    q=q.trim();setFound([]);setSamples({});setInput(q);setQuery(q);setQuality(0);setPage('browse');setLimit(24);setCount(0);setErrors(0);setReload(n=>n+1);
+    focus(false);window.scrollTo(0,0);if(q)write('query:'+q,q);
   }
   function navigate(next:Page){
-    setPage(next);setQuality(0);focus(false);
-    if(next==='home'){if(query)setFound([]);setInput('');setQuery('')}
+    if(next==='browse'&&!browsing){search('');return}
+    setPage(next);focus(false);window.scrollTo(0,0);
+    if(next!=='browse'){setInput('');setQuery('');setQuality(0)}
   }
   const leave=useCallback(()=>{
     select(undefined);
@@ -148,7 +158,7 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
     return()=>window.removeEventListener('popstate',leave);
   },[leave]);
   function watch(film:SavedFilm,fromLibrary=false){
-    const current=groups.find(g=>g.key===film.key);
+    const current=browsing?groups.find(g=>g.key===film.key):undefined;
     scroll.current=window.scrollY;
     window.history.pushState({...window.history.state,screen:true},'',location.pathname+'#watch');
     window.scrollTo(0,0);
@@ -164,59 +174,29 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
     toast('已移除','info',{action:{label:'撤销',onClick:()=>write(r.key,r.value)}});
   }
   useEffect(()=>{
+    if(!browsing)return;
     const ctrl=new AbortController(),signal=ctrl.signal;
+    const fresh=force.current;
     setFound([]);setSamples({});setCount(0);setErrors(0);setLimit(24);
     void parallel(sources,6,signal,async source=>{
       try{
-        const rows=await films(member.id,source.id,query,signal);
+        const rows=await films(key,source.id,query,signal,undefined,fresh);
         if(!signal.aborted)setFound(old=>[...old,...rows]);
       }catch{if(!signal.aborted)setErrors(n=>n+1)}
       finally{if(!signal.aborted)setCount(n=>n+1)}
     });
     return ()=>ctrl.abort();
-  },[member.id,sources,query,reload]);
-  const inspected=useRef(new WeakSet<Film>());
-  const scan=useRef<{queue:Film[];active:number;ctrl:AbortController}>({queue:[],active:0,ctrl:new AbortController()});
+  },[key,sources,query,reload,browsing]);
   useEffect(()=>{
-    const batch=scan.current={queue:[],active:0,ctrl:new AbortController()};
-    inspected.current=new WeakSet();
-    return ()=>batch.ctrl.abort();
-  },[query,reload,member.id,sources,page,selection]);
+    setChecking(false);
+    if(!browsing||selection)return;
+    const batch=new Inspector(key,force.current,(id,info)=>setSamples(old=>({...old,[id]:info})),setChecking);
+    inspector.current=batch;
+    return ()=>{batch.close();inspector.current=null};
+  },[query,reload,key,sources,browsing,selection]);
   useEffect(()=>{
-    if(selection||page!=='home')return;
-    const batch=scan.current,signal=batch.ctrl.signal;
-    const candidates=groups.slice(0,quality?Math.max(60,limit):limit);
-    batch.queue=candidates.flatMap(group=>group.versions.slice(0,quality?4:2))
-      .filter(f=>!inspected.current.has(f));
-    async function inspect(){
-      batch.active++;
-      try{
-        while(batch.queue.length&&!signal.aborted){
-          const film=batch.queue.shift()!;
-          inspected.current.add(film);
-          try{
-            const options=await lines(member.id,film,signal);
-            for(const line of options.slice(0,quality?4:3)){
-              if(signal.aborted)return;
-              const info=await sample(member.id,film,{line,episode:line.episodes[0]},signal);
-              if(signal.aborted)return;
-              setSamples(current=>{
-                const old=current[film.key];
-                const rank=(s:Sample)=>tier(s)||tier(s.declared)*0.1;
-                return !old||rank(info)>rank(old)?{...current,[film.key]:info}:current;
-              });
-              if(info.measured&&tier(info)>=2160)break;
-            }
-            if(!options.length&&!signal.aborted)setSamples(old=>old[film.key]?old:{...old,[film.key]:{failed:true}});
-          }catch{if(!signal.aborted)setSamples(old=>old[film.key]?old:{...old,[film.key]:{failed:true}})}
-        }
-      }finally{batch.active--}
-    }
-    while(batch.active<4&&batch.queue.length)void inspect();
-  },[groups,limit,member.id,quality,selection,page]);
-  if(selection)return <ScreenWatch {...selection} viewer={member.id} sources={sources}
-    progress={items.get('play:'+selection.group.key)?.value as Progress|undefined} setting={setting} close={close}
-    write={write} favorite={items.has('fav:'+selection.group.key)} toggle={()=>toggle(selection.group)}/>;
+    inspector.current?.plan(groups.slice(0,limit),quality>0);
+  },[groups,limit,key,quality,selection,browsing]);
   function shelf(data:Entry[]){
     return <div className="memoryGrid">{data.map(row=>{
       const movie=row.value as Progress;
@@ -232,14 +212,18 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
       </article>;
     })}</div>;
   }
-  const feature=groups.find(g=>g.source!=='openfilms'&&g.poster)||groups.find(g=>g.source==='openfilms'&&g.id==='steel')||groups.find(g=>g.poster);
   const libraryRows=page==='play'?history:favorites;
   const measureCount=groups.filter(g=>samples[g.key]?.measured).length;
-  const measuring=groups.slice(0,quality?Math.max(60,limit):limit).some(g=>!samples[g.key]);
+  const visibleHome=page==='home'&&!selection;
+  const inspected=groups.slice(0,limit).filter(g=>samples[g.key]).length;
   return <>
-    <header className="cinemaTop">
-      <button className="brand" onClick={()=>navigate('home')}><span><Play/></span>影阁</button>
-      <nav aria-label="影片导航">{pages.map(([k,name])=><button key={k} aria-current={page===k&&(k!=='home'||!query)?'page':undefined}
+    {selection&&<ScreenWatch {...selection} viewer={member.id} sources={sources}
+      progress={items.get('play:'+selection.group.key)?.value as Progress|undefined} setting={setting} close={close}
+      write={write} favorite={items.has('fav:'+selection.group.key)} toggle={()=>toggle(selection.group)}/>}
+    <div hidden={!!selection}>
+    <header className="cinemaTop" data-browse={browsing}>
+      <button className="brand" onClick={()=>navigate('home')}><span><Play/></span>池边影的影视小站</button>
+      <nav aria-label="影片导航">{pages.map(([k,name])=><button key={k} aria-current={page===k?'page':undefined}
         onClick={()=>navigate(k)}>{name}</button>)}</nav>
       <form className="find" ref={form} onSubmit={e=>{e.preventDefault();search(input)}} onBlur={e=>{if(!form.current?.contains(e.relatedTarget))focus(false)}}>
         <Icon name="search"/>
@@ -250,43 +234,50 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
           {queries.map(r=><div key={r.key}><button type="button" onClick={()=>search(String(r.value))}>{String(r.value)}</button>
             <button aria-label="移除这条搜索" type="button" onClick={()=>remove(r)}><Icon name="close" className="w-4 h-4"/></button></div>)}</div>}
       </form>
+      {!browsing&&<button className="quickSearch" aria-label="搜索影片" onClick={()=>{
+        navigate('browse');requestAnimationFrame(()=>form.current?.querySelector('input')?.focus());
+      }}><Icon name="search"/></button>}
       <button className="who" title={member.name+' · '+status} onClick={()=>setProfile(true)}>
         <span className="avatar">{member.name[0]}</span><span>{member.name}<small>{member.guest?'成员与同步':status}</small></span>
       </button>
     </header>
+    <TasteStage visible={visibleHome} viewer={key} preferences={items.get('tastes')?.value}
+      ai={!!view.ai} sources={sources} items={items} write={write} watch={f=>watch(f,true)} favorite={toggle}
+      browse={()=>navigate('browse')}/>
     <div className="cinemaBody">
-      {page!=='home'?<>
+      {page==='home'?<>
+        {history.length>0&&<><div className="bar"><h2>继续观看</h2><button onClick={()=>navigate('play')}>全部记录</button></div>{shelf(history.slice(0,4))}</>}
+      </>:page!=='browse'?<>
         <div className="bar"><h1>{page==='play'?'观看记录':'我的收藏'}</h1><small>{libraryRows.length} 部</small></div>
         {libraryRows.length?shelf(libraryRows):<div className="waitState"><p>{page==='play'?'播放影片后，可以在这里继续观看。':'喜欢的影片可以收藏在这里。'}</p><button onClick={()=>navigate('home')}>去找影片</button></div>}
       </>:<>
-        {!query&&feature&&<section className="feature">
-          <Cover film={feature} priority/>
-          <div className="featureCopy"><span>{feature.source==='openfilms'?'开放电影':'今日推荐'} · {feature.year} · {feature.type}</span>
-            <h1>{feature.title}</h1>
-            <p>{feature.summary?.split(' · ©')[0]}</p>
-            <button className="mainAction" onClick={()=>watch(feature)}><Play/> {items.has('play:'+feature.key)?'继续观看':'立即播放'}</button>
-            <button onClick={()=>toggle(feature)}><Icon name={items.has('fav:'+feature.key)?'check':'plus'}/>{items.has('fav:'+feature.key)?'已收藏':'收藏'}</button>
-          </div>
-        </section>}
-        {!query&&history.length>0&&<><div className="bar"><h2>继续观看</h2><button onClick={()=>navigate('play')}>全部记录</button></div>{shelf(history.slice(0,4))}</>}
         <div className="bar resultBar">
-          <div><h2>{query?'“'+query+'” 的搜索结果':'发现影片'}</h2>
+          <div><h2>{query?'“'+query+'” 的搜索结果':'浏览片库'}</h2>
             <small role="status">{groups.length} 部 · {loading?'正在搜索 '+count+'/'+sources.length+' 个来源':sources.length+' 个来源'}
-              {measureCount?' · '+measureCount+' 部已测画质':''}{errors?' · '+errors+' 个来源暂不可用':''}</small></div>
+              {measureCount?' · '+measureCount+' 部已实测':''}
+              {checking?' · 检测中 '+inspected+'/'+Math.min(groups.length,limit):''}{errors?' · '+errors+' 个来源暂不可用':''}</small></div>
           <div className="filters">{([[0,'全部'],[2160,'4K'],[1440,'2K 及以上'],[1080,'1080P 及以上']] as const).map(([q,n])=>
-            <button key={q} aria-pressed={quality===q} onClick={()=>setQuality(q)}>{n}</button>)}
-            <button title="刷新片源" aria-label="刷新片源" onClick={()=>{invalidateSamples(member.id);search(query)}}><Icon name="refresh"/></button></div>
+            <button key={q} aria-pressed={quality===q} onClick={()=>{setQuality(q);if(!q)setLimit(24)}}>{n}</button>)}
+            <button title="刷新片源" aria-label="刷新片源" onClick={()=>{invalidateSamples(member.id);search(query,true)}}><Icon name="refresh"/></button></div>
         </div>
         {results.length?<div className="posters">
           {results.slice(0,limit).map(g=><Poster key={g.key} film={g} info={samples[g.key]} favorite={items.has('fav:'+g.key)}
             watch={()=>watch(g)} toggle={()=>toggle(g)}/>)}
-        </div>:<div className="waitState" role="status">{loading?'正在搜索…':quality&&measuring?'正在抽样检测画质…':quality?'暂未实测到此清晰度。可切回全部，查看待检测的线路。':sources.length?'没有找到匹配的影片。可以试试原名或缩短关键词。':'当前还没有启用的片源。'}
-          {quality>0&&<button onClick={()=>setQuality(0)}>查看全部</button>}</div>}
-        {(limit<results.length||quality>0&&Math.max(60,limit)<groups.length)&&<button className="seeMore" onClick={()=>setLimit(v=>Math.max(quality?60:0,v)+24)}>继续加载</button>}
-        {!query&&favorites.length>0&&<><div className="bar"><h2>我的收藏</h2><button onClick={()=>navigate('fav')}>查看全部</button></div>{shelf(favorites.slice(0,4))}</>}
-        {!sources.some(s=>s.kind!=='collection')&&<p className="adminHint">当前仅启用开放电影。站长可在工作台「影阁 → 管理」添加片源或订阅。</p>}
+        </div>:<div className="waitState" role="status">
+          {action==='loading'?'正在搜索可用来源…':action==='checking'?'正在检测画质，匹配的影片会直接显示。':
+            action==='scan'?'这批影片中还没有测到符合条件的画质。':
+            action==='clear'?'暂未测到符合条件的画质，部分线路需播放时确认。':
+            sources.length?'没有找到匹配的影片，可以试试原名或缩短关键词。':'当前还没有启用的片源。'}
+        </div>}
+        {(action==='scan'||action==='more'||action==='clear')&&<button className="seeMore"
+          onClick={()=>{if(action==='clear'){setQuality(0);setLimit(24)}else setLimit(v=>v+24)}}>
+          {action==='scan'?'继续检测下一批':action==='clear'?'查看全部':'继续加载'}
+        </button>}
+        <PictureCredits films={results.slice(0,limit)}/>
+        {!sources.some(s=>s.kind!=='collection')&&<p className="adminHint">当前仅启用开放电影。站长可在工作台「影视小站 → 管理」添加片源或订阅。</p>}
       </>}
-      <footer>影阁 · {member.guest?'访客记录仅在本次登录有效':status} <span>v{process.env.APP_VERSION}</span></footer>
+      <footer>池边影的影视小站 · {member.guest?'访客记录仅在本次登录有效':status} <span>v{process.env.APP_VERSION}</span></footer>
+    </div>
     </div>
     {profile&&<Profile member={member} close={()=>setProfile(false)}/>}
   </>;
@@ -296,16 +287,16 @@ function Cover({film,priority=false}:{film:Film;priority?:boolean}){
   return film.poster?(
     // Poster requests need the signed same-site session, never an image optimizer.
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={film.poster} alt="" loading={priority?'eager':'lazy'} decoding="async" onError={e=>{e.currentTarget.hidden=true}}/>
+    <img key={film.poster} src={film.poster} alt="" loading={priority?'eager':'lazy'} decoding="async" onError={e=>{e.currentTarget.hidden=true}}/>
   ):null;
 }
 function Poster({film,info,favorite,watch,toggle}:{film:Group;info?:Sample;favorite:boolean;watch:()=>void;toggle:()=>void}){
   const n=film.versions.reduce((sum,v)=>sum+(v.lines?.length||1),0);
-  const label=info?.measured?badge(info):info?.declared?'标称 '+badge(info.declared):info?'待播放确认':'检测中';
+  const label=info?.measured?badge(info):info?.declared?'标称 '+badge(info.declared):info?.problem?issues[info.problem]:info?'待播放确认':'检测中';
   return <article className="film">
     <button onClick={watch} className="filmOpen" aria-label={'播放 '+film.title}>
       <div className="art"><span>{film.title}</span><Cover film={film}/>
-        <b className={info?.measured?'confirmed':''} title={info?.measured?info.width+' × '+info.height+' · 抽样检测':label}>{label}</b>
+        <b className={info?.measured?'confirmed':''} title={info?.measured?info.width+' × '+info.height+(info.cached?' · 缓存结果':' · 抽样检测'):label}>{label}</b>
         <i>{film.updated||n+' 条线路'}</i><span className="overPlay"><Play/></span>
       </div>
       <strong>{film.title}</strong><small>{[film.year,film.type,film.versions.length>1?film.versions.length+' 个来源':''].filter(Boolean).join(' · ')}</small>

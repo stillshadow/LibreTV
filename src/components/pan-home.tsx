@@ -42,7 +42,7 @@ export function PanHome(){
   if(auth.verified&&state?.account)return <Cinema key={state.account.id} account={state.account} state={state} refresh={refresh} connectionError={notice}/>;
   return <main className="library-gate">
     <section className="library-access card">
-      <h1>池边影の影视小站</h1>
+      <h1>池边影的影视小站</h1>
       {notice&&<p className="text-warning break-words text-sm" role="alert">{notice}</p>}
       {!state?notice?<button className="btn-primary" onClick={recheckSession}>重新连接</button>:<p role="status">正在连接小站…</p>
       :state.configured?<><p className="text-muted text-sm">登录自己的百度网盘，搜索想看的影片。收藏和观看进度按账号独立保存。</p>
@@ -155,7 +155,7 @@ export function Cinema({state,account,refresh,connectionError}:{state:PanState;a
   return <div className="min-h-screen bg-page text-content">
     <header className="border-b border-line sticky top-0 z-20 bg-surface/95 backdrop-blur">
       <div className="max-w-6xl mx-auto px-4 py-3 flex items-center gap-2 sm:gap-4">
-        <button className="font-semibold sm:text-xl text-left min-w-0 truncate" onClick={()=>go('search')}>池边影の影视小站</button>
+        <button className="font-semibold sm:text-xl text-left min-w-0 truncate" onClick={()=>go('search')}>池边影的影视小站</button>
         <div className="flex-1"/>
         <ThemeToggle/>
         <details className="relative" ref={menu} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}}>

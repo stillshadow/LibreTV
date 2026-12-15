@@ -47,7 +47,7 @@ async function main(){
   });
   await new Promise((accept,reject)=>{child.once('spawn',accept);child.once('error',reject)});
   child.unref();
-  console.log('已启动家庭主机，请在影阁管理中刷新确认在线状态。');
+  console.log('已启动家庭主机，请在池边影的影视小站管理中刷新确认在线状态。');
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   main().catch(error=>{

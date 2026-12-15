@@ -154,7 +154,7 @@ async function main(){
   while(await running()){
     try{
       const job=await post({op:'claim',browse:true,guest:true});
-      if(!job){status('等待影阁配对');await sleep(10000);continue}
+      if(!job){status('等待池边影的影视小站配对');await sleep(10000);continue}
       status('转存工具在线');
       if(job.job){
         warmUntil=Date.now()+60000;
@@ -167,7 +167,7 @@ async function main(){
         }
       }
       await sleep(job.job?240:Date.now()<warmUntil?750:3000);
-    }catch{status('暂时无法连接影阁，稍后重试');await sleep(15000)}
+    }catch{status('暂时无法连接池边影的影视小站，稍后重试');await sleep(15000)}
   }
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

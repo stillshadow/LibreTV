@@ -1,8 +1,9 @@
-import {makeId,type Source} from './screen-catalog';
+import {collections,makeId,type Source} from './screen-catalog';
 import {cleanTitle,episodeKey,filmKey,type Episode,type Film,type Line} from './screen';
 import {isAdultContent,isRelevant} from './cms-parser';
 import {mediaURL,issue,upstream,textBody} from './screen-network';
-import {movies,openFilmLines} from './screen-open';
+import {movies,extraMovies,openFilmLines,classics,classicLines,sky,skyLines} from './screen-open';
+import {filmGenres} from './screen-taste';
 
 const text=(v:unknown,max=120)=>String(v??'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,max);
 export const validID=(id:string)=>/^[a-zA-Z0-9_-]{1,90}$/.test(id);
@@ -13,13 +14,15 @@ const cover=(raw:string,session:string,base?:string)=>{
 function playable(url:string){
   return !!mediaURL(url)&&!/(?:\/share\/|\.(?:html?|php|aspx)(?:$|\?))/i.test(url);
 }
-export function extractLines(links:string,names:string,source:Source,session:string):Line[]{
+export function extractLines(links:string,names:string,source:Source,session:string,preview=false):Line[]{
   const lines:Line[]=[],seen=new Set<string>();
   const labels=names.split('$$$');
   let remaining=3000;
   for(const [index,group] of links.split('$$$',32).entries()){
+    if(preview&&lines.length>=3)break;
     const used=new Set<string>(),episodes:Episode[]=[],urls:string[]=[];
     for(const [i,row] of group.split('#',1200).entries()){
+      if(preview&&episodes.length)break;
       const sep=row.indexOf('$');
       const name=text(sep<0?'':row.slice(0,sep),64)||(!group.includes('#')?'正片':'第'+(i+1)+'集');
       const url=row.slice(sep+1).trim();
@@ -38,22 +41,24 @@ export function extractLines(links:string,names:string,source:Source,session:str
   }
   return lines;
 }
-function builtins(source:Source,session:string,q:string,id?:string):Film[]{
+export function builtins(source:Source,session:string,q:string,id?:string,metadataOnly=false):Film[]{
   if(source.kind==='film'){
     const title=source.name,type='电影',year='';
     if(q&&!cleanTitle(title).includes(cleanTitle(q))||id&&id!==source.id)return [];
     return [{title,type,year,key:filmKey(title,year,type),id:source.id,source:source.id,
       lines:extractLines('正片$'+source.url,'直连',source,session)}];
   }
-  return movies.flatMap(movie=>{
-    if(id&&id!==movie.id||q&&!cleanTitle(movie.title+movie.alias+(movie.tags||'')).includes(cleanTitle(q)))return [];
-    const {title,year,type}=movie;
-    const choices=openFilmLines(movie);
-    return [{title,type,year,key:filmKey(title,year,type),source:source.id,id:movie.id,
-      summary:movie.summary+' · '+movie.alias+' · © Blender Foundation · CC BY，详见影片署名。',
-      poster:cover(movie.artwork?'https://studio.blender.org/files/public/thumbnail/'+movie.artwork:
-        'https://video.blender.org/lazy-static/thumbnails/'+movie.video+'.jpg',session),
-      lines:extractLines(choices.map(c=>'正片$'+c[1]).join('$$$'),choices.map(c=>c[0]).join('$$$'),source,session)}];
+  const titles=source.id===collections[1].id?classics.map(m=>({...m,image:m.poster||m.id+'.jpg',links:()=>classicLines(m)})):
+    source.id===collections[2].id?sky.map(m=>({...m,type:'纪录短片',tags:'天文 纪实',image:m.id+'.jpg',links:()=>skyLines(m.code)})):
+    (source.id===collections[0].id?extraMovies:movies).map(m=>({...m,image:m.id+(m.id==='dweebs'?'.jpg':'.webp'),
+      credit:'© Blender Foundation',links:()=>openFilmLines(m)}));
+  return titles.flatMap(movie=>{
+    if(id&&id!==movie.id||q&&!cleanTitle(movie.title+movie.alias+movie.type+(movie.tags||'')).includes(cleanTitle(q)))return [];
+    const {title,year,type}=movie,genres=filmGenres(type,year,movie.tags);
+    const choices=metadataOnly?[]:movie.links();
+    return [{title,type,year,key:filmKey(title,year,type),source:source.id,id:movie.id,genres,credit:movie.credit,
+      summary:movie.summary+' · '+movie.alias,poster:'/stills/'+movie.image,
+      ...(metadataOnly?{}:{lines:extractLines(choices.map(c=>'正片$'+c[1]).join('$$$'),choices.map(c=>c[0]).join('$$$'),source,session)})}];
   });
 }
 export function parseFilms(raw:unknown,source:Source,session:string,query='',id?:string):Film[]{
@@ -67,11 +72,12 @@ export function parseFilms(raw:unknown,source:Source,session:string,query='',id?
     if(!validID(vod)||!cleanTitle(title)||isAdultContent(type)||id&&id!==vod||
       query&&!isRelevant(title,query)&&!cleanTitle(title).includes(cleanTitle(query)))continue;
     const links=String(row.vod_play_url||'');
-    const lines=links&&(id||films.length<5)&&links.length<=320000?
-      extractLines(links,String(row.vod_play_from||''),source,session):[];
+    const preview=!id&&(films.length>=5||links.length>30000);
+    const lines=links&&links.length<=320000?
+      extractLines(links,String(row.vod_play_from||''),source,session,preview):[];
     films.push({title,type,year,key:filmKey(title,year,type),id:vod,source:source.id,
       summary:text(row.vod_content,260),poster:cover(text(row.vod_pic,1600),session,source.url),
-      updated:text(row.vod_remarks,24),lines:lines.length?lines:undefined});
+      updated:text(row.vod_remarks,24),...(lines.length?(preview?{preview:lines}:{lines}):{})});
     if(id||films.length>=24)break;
   }
   return films;

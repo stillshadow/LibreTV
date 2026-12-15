@@ -8,7 +8,7 @@ import {assist,clean,modelObject,today,type RankSettings as Settings} from './pa
 import type {SearchAdvice} from './pan-suggestions';
 
 type Ticket={revision:string;expires:number;query:string;titles:string[];automatic?:boolean};
-type Options={key:string;automatic:boolean;organize:boolean};
+type Options={key:string;automatic:boolean;organize:boolean;cinema?:boolean};
 const initial:Settings={revision:'initial',secret:'',cap:20,day:'',used:0};
 const keyContext='yingge:deepseek:settings:v1:';
 const schema='CREATE TABLE IF NOT EXISTS yingge_ai (id INTEGER PRIMARY KEY CHECK(id=1),revision TEXT NOT NULL,secret TEXT NOT NULL,cap INTEGER NOT NULL,day TEXT NOT NULL,used INTEGER NOT NULL)';
@@ -34,25 +34,33 @@ export async function rankStatus(){
   const {automatic,organize}=options(row);
   return {revision:row.revision,enabled:!!row.secret,automatic,organize,limit:row.cap,used:row.day===today()?row.used:0};
 }
+// Legacy search/directory keys stay dormant until a signed, explicit opt-in.
+export async function cinemaStatus(){
+  const row=await settings();
+  const configured=!!row.secret,cinema=configured&&options(row).cinema===true;
+  return {revision:row.revision,configured,cinema,enabled:cinema,limit:row.cap,used:row.day===today()?row.used:0};
+}
 export function validRankChange(input:Record<string,unknown>){
   return typeof input.aiRevision==='string'&&/^(initial|[a-f0-9]{32})$/.test(input.aiRevision)&&
     typeof input.key==='string'&&(/^(?:sk-)?[a-zA-Z0-9_-]{16,240}$/.test(input.key)||input.key==='')&&
     typeof input.limit==='number'&&Number.isInteger(input.limit)&&input.limit>=1&&input.limit<=500&&
+    (input.cinema===undefined||typeof input.cinema==='boolean'&&(!input.remove||!input.cinema))&&
     (input.automatic===undefined||typeof input.automatic==='boolean')&&
     (input.organize===undefined||typeof input.organize==='boolean')&&
     typeof input.remove==='boolean'&&(!input.remove||input.key==='');
 }
 // Independent compare-and-swap. Rotating the AI key must not invalidate
 // site sessions, change the daily counter or let a signed request be replayed.
-export async function configureRank(input:{aiRevision:string;key:string;limit:number;remove:boolean;automatic?:boolean;organize?:boolean}){
+export async function configureRank(input:{aiRevision:string;key:string;limit:number;remove:boolean;automatic?:boolean;organize?:boolean;cinema?:boolean}){
   if(!validRankChange(input))return false;
   const previous=await settings();
   if(previous.revision!==input.aiRevision)return false;
-  const prior=input.remove?{key:'',automatic:false,organize:false}:options(previous);
+  const prior:Options=input.remove?{key:'',automatic:false,organize:false}:options(previous);
   const key=input.remove?'':input.key||prior.key;
   const automatic=input.automatic??prior.automatic,organize=input.organize??prior.organize;
   if(!key&&!input.remove)return false;
-  const revision=crypto.randomBytes(16).toString('hex'),secret=key?wrap(keyContext+revision,{key,automatic,organize}):'';
+  const cinema=input.cinema??prior.cinema;
+  const revision=crypto.randomBytes(16).toString('hex'),secret=key?wrap(keyContext+revision,{key,automatic,organize,cinema}):'';
   const db=await database();
   await db.prepare(schema).run();
   const statement=input.aiRevision==='initial'?

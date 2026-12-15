@@ -1,0 +1,98 @@
+import {existsSync} from 'node:fs';
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {filmKey,tier,type Film} from './screen';
+import {catalogueCards,categories} from './screen-discover';
+import {validateEntry} from './screen-member';
+import {active,includeCollections,type Source} from './screen-catalog';
+import {filmGenres,movieType,orderedFilms,selectFilms,tastes,type Genre} from './screen-taste';
+import {parsePicks} from './screen-recommend';
+import {fetchFilms,parseFilms} from './screen-search';
+import {openTicket} from './screen-network';
+import {probeId,technical} from './screen-probes';
+
+const cms:Source={name:'示例',id:'cms',url:'https://example.com/api',enabled:true,kind:'cms'};
+const film=(title:string,genres:Genre[]):Film=>({title,id:title,year:'1990',source:'1',type:'电影',key:filmKey(title,'1990','电影'),genres});
+beforeEach(()=>vi.stubEnv('PROXY_SECRET','fixture'));
+afterEach(()=>vi.unstubAllEnvs());
+describe('taste discovery',()=>{
+  it('canonically stores up to three different interests in a separate member record',()=>{
+    expect(validateEntry('tastes','爱情,科幻,动画')).toBe('科幻,爱情,动画');
+    expect(validateEntry('tastes',null)).toBeNull();
+    for(const invalid of ['动作,动作','科幻,爱情,冒险,悬疑','写一句话','',false,{genre:'动画'}])
+      expect(validateEntry('tastes',invalid)).toBeUndefined();
+    expect(tastes([])).toEqual([]);expect(tastes(null)).toBeNull();
+  });
+  it('accepts movie categories only and strips credentials, markup and playback routes from candidates',()=>{
+    const input={class:[{type_id:1,type_name:'科幻片'},{type_id:2,type_name:'伦理片'},{type_id:3,type_name:'大陆剧'},
+      {type_id:'1&x',type_name:'纪录片'}]};
+    expect(categories(input)).toEqual([{id:'1',name:'科幻片'}]);
+    expect(filmGenres('动画电影','1926','喜剧，冒险')).toEqual(['喜剧','动画','冒险','经典']);
+    expect(movieType('悬疑剧集')).toBe(false);expect(movieType('剧情片','全24集')).toBe(false);
+    const row={vod_id:37,vod_name:'<b>标题</b>',type_name:'电影',type_id:1,vod_year:'2021',
+      vod_pic:'https://example.com/pic.jpg',vod_play_url:'https://example.com/private?token=secret',
+      vod_content:'简介 <br> https://example.com/secret',vod_class:'悬疑'};
+    const cards=catalogueCards({list:[row,{...row,vod_class:'福利片'},{...row,vod_pic:'http://127.0.0.1/x.jpg'},
+      {...row,vod_remarks:'更新至04集'}]},cms,{id:'1',name:'科幻片'});
+    expect(cards).toHaveLength(1);expect(cards[0]).toMatchObject({genres:['科幻','悬疑'],vod_name:'标题'});
+    expect(JSON.stringify(cards)).not.toMatch(/secret|private|token|<br>/);
+  });
+  it('prefers intersections, rotates between genres and excludes unrelated movies and duplicate titles',()=>{
+    const films=[film('a',['爱情']),film('b',['科幻']),film('c',['爱情','科幻']),film('a',['爱情']),film('d',['悬疑'])];
+    const chosen=selectFilms(films,['科幻','爱情']);
+    expect(chosen.map(f=>f.title)).toEqual(['c','b','a']);
+    expect(orderedFilms(chosen,[{id:2,reason:'适合约会'}]).map(r=>r.film.title)).toEqual(['a','c','b']);
+    expect(selectFilms(films,['喜剧'])).toHaveLength(0);
+  });
+  it('uses model indexes only once, never renders arbitrary model links or hallucinates a movie',()=>{
+    const response=(picks:unknown)=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify({picks})}}]});
+    const good={id:1,reason:'荒诞中有一点温柔。'};
+    const bad=[{id:0,reason:'https://evil.invalid/'},{id:2,reason:'<b>广告</b>'},{id:-1,reason:'x'},{id:3,reason:'未知'}];
+    expect(parsePicks(response([good,good,...bad]),3)).toEqual([good]);
+    expect(()=>parsePicks(response(bad),3)).toThrow();
+    expect(()=>parsePicks(response('wrong'),3)).toThrow();
+  });
+});
+describe('expanded collections and sampling',()=>{
+  const base:Source={id:'openfilms',kind:'collection',url:'',name:'电影',enabled:true};
+  it('keeps a previous opt-out and individual switches when upgrading a catalog',()=>{
+    const disabled=includeCollections([{...base,enabled:false}]);
+    expect(active({revision:'x',rows:disabled})).toHaveLength(0);
+    const sources=includeCollections([base]);sources[1].enabled=false;
+    expect(includeCollections(sources)).toEqual(sources);
+    expect(includeCollections([])).toEqual([]);
+  });
+  it('ships complete local artwork, signed streams and searchable film metadata',async()=>{
+    const signal=new AbortController().signal;
+    const all=(await Promise.all(includeCollections([base]).map(source=>fetchFilms(source,'s',signal)))).flat();
+    expect(all).toHaveLength(28);
+    expect(new Set(all.map(f=>f.id)).size).toBe(all.length);
+    for(const f of all){
+      expect(f.poster).toMatch(/^\/stills\/[a-z0-9]+\.(jpg|webp)$/);
+      expect(existsSync('public'+f.poster)).toBe(true);
+      expect(f.genres?.length).toBeGreaterThan(0);
+      expect(f.lines?.length).toBeGreaterThan(0);
+      for(const line of f.lines||[]){
+        expect(openTicket('s',line.episodes[0].ticket).url).toMatch(/^https:\/\//);
+        expect(line.name).not.toMatch(/4K|8K|1080p|720p/i);
+      }
+    }
+  });
+  it('keeps a single sample per group past the first five titles, separate from complete episode data',()=>{
+    const list=Array.from({length:20},(_,i)=>({vod_id:String(i),vod_name:'样片'+i,type_name:'动画',
+      vod_play_url:'第01集$https://example.com/1.webm#第02集$https://example.com/2.webm$$$正片$https://example.com/3.mp4'}));
+    const films=parseFilms({list},cms,'s');
+    expect(films[0].lines?.[0].episodes).toHaveLength(2);
+    expect(films.at(-1)?.lines).toBeUndefined();
+    expect(films.at(-1)?.preview?.map(l=>l.episodes.length)).toEqual([1,1]);
+    expect(parseFilms({list},cms,'s','','19')[0].lines?.[0].episodes).toHaveLength(2);
+  });
+  it('keeps only technical results keyed to the full stream URL and handles 4:3 1080p',()=>{
+    const url='https://example.com/watch.mp4?secret=yes';
+    expect(probeId(url)).not.toContain('secret');expect(probeId(url)).not.toEqual(probeId(url+'2'));
+    expect(technical({measured:true,width:1920,height:1080,format:'H.264',codec:url,latency:10,speed:200}))
+      .toEqual({measured:true,width:1920,height:1080,format:'H.264'});
+    expect(tier({width:1400,height:1080})).toBe(1080);
+    expect(tier({width:1280,height:720})).toBe(720);
+    expect(tier({width:3840,height:1608})).toBe(2160);
+  });
+});

@@ -1,6 +1,6 @@
-影阁 · 开放电影
+池边影的影视小站 · 开放电影与图片署名
 
-以下影片及原作画面属于各自的创作者。本站仅提供在线观看入口。影片按原有署名与许可使用，未修改影片内容。封面与影片来自 Blender Studio、Blender Video、Wikimedia Commons、Internet Archive 或 Mux 的公开 HLS 示例。中文片名方便检索。
+以下影片及原作画面属于各自的创作者。本站提供在线观看入口，并将对应海报或剧照用作影片封面。封面等比适配卡片，画面边缘可能被裁切。影片按原有署名与许可使用，未修改影片内容。封面与影片来自 Blender Studio、Blender Video、Wikimedia Commons、Internet Archive、ESO 或 Mux 的公开 HLS 示例。中文片名方便检索。
 https://studio.blender.org/remixing/
 https://video.blender.org/c/blender_open_movies/videos
 
@@ -55,3 +55,119 @@ Cosmos Laundromat: First Cycle (2015)
 https://studio.blender.org/projects/cosmos-laundromat/
 https://video.blender.org/w/wfW3bDTkUhQKRnEfT9Wpeq
 https://creativecommons.org/licenses/by/3.0/
+
+Blender 开放短片
+
+电荷 · CHARGE (2022)
+© Blender Studio
+https://video.blender.org/w/1AKMruUNPJQQQ4bvtHYVZQ
+https://commons.wikimedia.org/wiki/File:Charge_-_Blender_Open_Movie-full_movie.webm
+https://creativecommons.org/licenses/by/4.0/
+
+奇点 · Singularity (2026)
+© Blender Studio
+https://video.blender.org/w/4pSeQCu9XXz9wWMh5gTNMf
+https://commons.wikimedia.org/wiki/File:SINGULARITY_-_Blender_Open_Movie-full_movie.webm
+https://creativecommons.org/licenses/by/4.0/
+
+小狗的日常 · The Daily Dweebs (2017)
+© Blender Foundation
+https://video.blender.org/w/gdfAeNysimipmpo7AbgaTp
+https://commons.wikimedia.org/wiki/File:The_Daily_Dweebs_-_Blender_Open_Movie-full_movie.webm
+https://creativecommons.org/licenses/by/4.0/
+
+飞起来！ · WING IT! (2023)
+© Blender Studio
+https://video.blender.org/w/pkDDcE7HiLU3UTGmRV1nJG
+https://commons.wikimedia.org/wiki/File:WING_IT%21_-_Blender_Open_Movie-full_movie.webm
+https://creativecommons.org/licenses/by/4.0/
+
+精灵惊魂 · Sprite Fright (2021)
+© Blender Studio
+https://video.blender.org/w/mziZQzmf95pGMSqk7BPZvi
+https://commons.wikimedia.org/wiki/File:Sprite_Fright_-_Blender_Open_Movie-full_movie.webm
+https://creativecommons.org/licenses/by/4.0/
+
+咖啡快跑 · Coffee Run (2020)
+© Blender Foundation
+https://video.blender.org/w/xymLD6rkpHNug3fzzMyhmZ
+https://commons.wikimedia.org/wiki/File:Coffee_Run_-_Blender_Open_Movie-full_movie.webm
+https://creativecommons.org/licenses/by/4.0/
+
+英雄 · HERO (2018)
+© Blender Foundation
+https://video.blender.org/w/8KerEHuf8qyGtCVoAoEdzQ
+https://commons.wikimedia.org/wiki/File:HERO_-_Blender_Open_Movie-full_movie.webm
+https://creativecommons.org/licenses/by/4.0/
+
+安第斯山的羊驼 2 · Caminandes 2: Gran Dillama (2013)
+© Blender Foundation
+https://video.blender.org/w/x3QKwgFXGZQ7yvCTD2wHJA
+https://commons.wikimedia.org/wiki/File:Caminandes%2C_Gran_Dillama_-_Blender_Foundation.webm
+https://creativecommons.org/licenses/by-sa/3.0/
+
+补充视频版本
+
+Sintel · Durian Open Movie Project / Blender Foundation · CC BY 3.0
+https://commons.wikimedia.org/wiki/File:Sintel_movie_4K.webm
+Glass Half · Blender Foundation · CC BY 4.0
+https://commons.wikimedia.org/wiki/File:Glass_Half_-_Blender_Open_Movie-full_movie.webm
+Spring · Andy Goralczyk / Blender Foundation · CC BY 4.0
+https://commons.wikimedia.org/wiki/File:Spring_-_Blender_Open_Movie.webm
+Cosmos Laundromat · Blender Foundation · CC BY-SA 3.0
+https://commons.wikimedia.org/wiki/File:Cosmos_Laundromat_-_First_Cycle_-_Official_Blender_Foundation_release.webm
+
+经典电影
+
+下列影片、海报及原片剧照来源于 Wikimedia Commons。各文件的作者、版本与公有领域说明见对应资料页。
+
+小城之春 (1948) · 文华影业 · 费穆
+https://commons.wikimedia.org/wiki/File:《小城之春》1948年.webm
+
+马路天使 (1937) · 明星影片公司 · 袁牧之
+https://commons.wikimedia.org/wiki/File:Street_Angel_%281937%29.webm
+海报 https://commons.wikimedia.org/wiki/File:Street_Angel_%281937%29_Chinese_Film_Poster.webp
+
+乌鸦与麻雀 (1949) · 昆仑影业 · 郑君里
+https://commons.wikimedia.org/wiki/File:1080P高清修复《乌鸦与麻雀》1949年_中国经典老电影.webm
+海报 https://commons.wikimedia.org/wiki/File:Crows_and_Sparrows_poster.jpg
+
+无形的战线 (1949) · 东北电影制片厂 · 伊明
+https://commons.wikimedia.org/wiki/File:《无形的战线》1949.webm
+
+留下他打老蒋吧 (1948) · 东北电影制片厂
+https://commons.wikimedia.org/wiki/File:《留下他打老蒋吧》1948年.webm
+
+诺斯费拉图 (1922) · F. W. Murnau · Prana Film
+https://commons.wikimedia.org/wiki/File:Nosferatu_%281922%29.webm
+
+将军号 (1926) · Buster Keaton / Clyde Bruckman
+https://commons.wikimedia.org/wiki/File:The_General_%281926%29.webm
+海报 https://commons.wikimedia.org/wiki/File:The_general_movie_poster.jpg
+
+福尔摩斯二世 (1924) · Buster Keaton
+https://commons.wikimedia.org/wiki/File:Sherlock_Jr._%281924%29.webm
+海报 https://commons.wikimedia.org/wiki/File:Sherlock_jr_poster.jpg
+
+安全至下 (1923) · Fred C. Newmeyer / Sam Taylor
+https://commons.wikimedia.org/wiki/File:Safety_Last%21_%281923%29_by_Fred_C._Newmeyer.webm
+海报 https://commons.wikimedia.org/wiki/File:Safety_last_poster.jpg
+
+欧洲南方天文台 · 天文纪录短片及剧照
+
+Front-row view of the Universe (2019)
+ESO/C. Malin (christophmalin.com)
+https://christophmalin.com/
+https://www.eso.org/public/videos/uhd-cm-alma-pan2/
+
+Drone flight over ALMA (2016)
+ESO/ Liam Young
+https://www.unknownfieldsdivision.com/
+https://www.eso.org/public/videos/alma-droneaerial2015a/
+
+A Supernova in progress! (2018)
+S. Lowery/ESO
+https://www.eso.org/public/videos/es-drone-2017a/
+
+https://www.eso.org/public/outreach/copyright/
+https://creativecommons.org/licenses/by/4.0/

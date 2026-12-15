@@ -6,10 +6,27 @@ const playlist=text=>new Response('#EXTM3U\n'+text+'\n',{headers:{'Content-Type'
 globalThis.fetch=async(input,init)=>{
   const url=new URL(typeof input==='string'?input:input.url||input.href);
   const h=new Headers(init?.headers||input.headers);
+  if(url.href==='https://api.deepseek.com/chat/completions'){
+    const body=JSON.parse(init?.body||await input.text());
+    const data=JSON.parse(body.messages[1].content);
+    if(h.get('authorization')!=='Bearer sk-'+'z'.repeat(32)||h.has('cookie')||body.model!=='deepseek-flash'||
+      body.response_format?.type!=='json_object'||body.thinking?.type!=='disabled'||
+      Object.keys(data).sort().join(',')!=='genres,movies'||!data.movies.every(
+        m=>Object.keys(m).sort().join(',')==='genres,title,year')||
+      JSON.stringify(body).includes('catalog-secret')||JSON.stringify(body).includes('example.com'))throw Error('Unexpected AI data');
+    const id=data.movies.findIndex(m=>m.title==='家庭样片');
+    if(id<0)return Response.json({error:'fixture only'},{status:429});
+    const content=JSON.stringify({picks:[{id,reason:'一段适合全家一起看的动画。'}]});
+    return Response.json({choices:[{finish_reason:'stop',message:{content}}]});
+  }
   if(url.hostname!=='example.com'||h.has('Cookie')||h.has('authorization'))throw Error('Unexpected upstream');
   if(url.pathname==='/subscription')return Response.json({sources:[{name:'第二接口',url:'https://example.com/second'}]});
   if(url.pathname==='/vod'||url.pathname==='/second'){
     if(url.pathname==='/vod'&&url.searchParams.get('secret')!=='catalog-secret')return new Response(null,{status:403});
+    if(url.searchParams.get('ac')==='list'&&!url.searchParams.has('wd'))
+      return Response.json({class:[{type_id:11,type_name:'动画片'},{type_id:19,type_name:'科幻片'}]});
+    if(url.searchParams.get('t')==='19')
+      return Response.json({list:[{vod_id:'321',vod_name:'银河奇旅',type_name:'科幻片',vod_pic:'https://example.com/space.png'}]});
     return Response.json({list:[{vod_id:'123',vod_name:'家庭样片',vod_year:'2026',type_name:'动画',
       vod_pic:'https://example.com/poster.png',
       vod_play_from:'网页$$$自适应$$$高清$$$重复',

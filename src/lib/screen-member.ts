@@ -5,6 +5,8 @@ import {database,readAccess,verified} from './private-access';
 import {wrap,unwrap} from './pan-seal';
 import {filmKey,saved,type Entry,type Member,type Progress,type Setting} from './screen';
 
+import {tastes} from './screen-taste';
+
 const profileCookie='yingge_profile';
 export function json(data:unknown,status=200){
   return NextResponse.json(data,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
@@ -70,8 +72,12 @@ const entry=(row:Row):Entry=>({key:row.k,value:row.v?JSON.parse(row.v):null,rev:
 const small=(v:unknown,n:number)=>typeof v==='string'&&v.length<=n;
 const seconds=(n:number,max:number)=>Number.isFinite(n)&&n>=0&&n<=max;
 export function validateEntry(key:string,value:unknown):Entry['value']|undefined{
-  if(typeof key!=='string'||key.length>300||!(/^(fav|play|query):.+$/.test(key)||key==='settings'))return;
+  if(typeof key!=='string'||key.length>300||!(/^(fav|play|query):.+$/.test(key)||key==='settings'||key==='tastes'))return;
   if(value===null)return null;
+  if(key==='tastes'){
+    const parsed=typeof value==='string'&&value.length<=32?tastes(value.split(',')):null;
+    return parsed?.length?parsed.join(','):undefined;
+  }
   if(key.startsWith('query:')){
     if(typeof value==='string'&&value.trim()&&value.length<=80&&key==='query:'+value)return value;
     return;

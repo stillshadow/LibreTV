@@ -41,6 +41,20 @@ export function fromLegacy(settings:Legacy):Source[]{
   rows.push({id:'openfilms',name:'Blender 开放电影',kind:'collection',url:'',enabled:true});
   return unique(rows);
 }
+export const collections=[
+  {id:makeId('open:v1:blender'),name:'Blender · 动画短片'},
+  {id:makeId('open:v1:classic'),name:'Wikimedia · 经典电影'},
+  {id:makeId('open:v1:sky'),name:'ESO · 天文纪录短片'}
+];
+export function includeCollections(rows:Source[]){
+  const base=rows.find(row=>row.kind==='collection'&&row.id==='openfilms');
+  if(!base)return rows;
+  // Preserve existing opt-outs on upgrade. Each new collection can subsequently
+  // be toggled separately by the paired owner.
+  const added:Source[]=collections.filter(item=>!rows.some(r=>r.id===item.id))
+    .map(item=>({...item,kind:'collection',enabled:base.enabled,url:''}));
+  return rows.concat(added.slice(0,Math.max(0,1000-rows.length)));
+}
 export function active(c:Catalog):Source[]{
   const disabled=new Set(c.rows.filter(r=>!r.enabled).map(r=>r.id));
   return c.rows.filter(r=>r.enabled&&r.kind!=='subscription'&&(!r.parent||!disabled.has(r.parent)));
@@ -79,7 +93,7 @@ export async function catalog():Promise<Catalog>{
     row=await query();
   }
   if(!row)throw Error('片源目录不可用');
-  return {revision:row.revision,rows:unwrap<Source[]>('screen-catalog',row.body)};
+  return {revision:row.revision,rows:includeCollections(unwrap<Source[]>('screen-catalog',row.body))};
 }
 export async function expandSubscription(parent:Source,current:Source[]){
   const {res}=await upstream(parent.url,AbortSignal.timeout(8000));

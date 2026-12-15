@@ -7,13 +7,13 @@ export const issues={
 } as const;
 export type Sample = Partial<Picture> & {
   declared?:Picture; measured?:boolean; bitrate?:number; latency?:number; speed?:number;
-  codec?:string; format?:string; failed?:boolean; sampled?:boolean; hls?:boolean; problem?:keyof typeof issues
+  cached?:boolean; until?:number; codec?:string; format?:string; failed?:boolean; sampled?:boolean; hls?:boolean; problem?:keyof typeof issues
 };
-export type Episode = { key:string; name:string; ticket:string; hls?:boolean; webm?:boolean };
+export type Episode = { key:string; name:string; ticket:string; sample?:Sample; hls?:boolean; webm?:boolean };
 export type Line = { key:string; source:string; name:string; episodes:Episode[] };
 export type Film = {
   title:string; year:string; type:string; key:string; poster?:string;
-  summary?:string; source:string; id:string; updated?:string; lines?:Line[]
+  summary?:string; credit?:string; genres?:import('./screen-taste').Genre[]; source:string; id:string; updated?:string; lines?:Line[]; preview?:Line[]
 };
 export type Group = Film & { versions:Film[] };
 export type SavedFilm = Pick<Film,'key'|'title'|'year'|'type'|'id'|'source'>;
@@ -23,7 +23,7 @@ export const defaults:Setting={preference:'quality',intro:0,outro:0,next:true};
 export type Entry = { key:string; value:Progress|SavedFilm|Setting|string|null; rev:number; updated:number };
 export type Member = { id:string; name:string; guest:boolean };
 export type CatalogItem = { id:string; name:string; kind:'cms'|'film'|'collection' };
-export type View = { member:Member; sources:CatalogItem[]; entries:Entry[]; cursor:number };
+export type View = { ai?:boolean; member:Member; sources:CatalogItem[]; entries:Entry[]; cursor:number };
 export type Option = { line:Line; episode:Episode; sample?:Sample; stalls?:number; bad?:boolean };
 export const cleanTitle=(s:string)=>s.normalize('NFKC').toLowerCase()
   .replace(/[\[【(（]\s*(?:4k|8k|超清|高清|蓝光|uhd|hd|1080p|2160p)\s*[\]】)）]/gi,'')
@@ -77,7 +77,7 @@ export function tier(p?:Partial<Picture>) {
   if(w>=7680&&h>=2880)return 4320;
   if(w>=3840&&h>=1440)return 2160;
   if(w>=2560&&h>=960)return 1440;
-  if(w>=1920&&h>=720)return 1080;
+  if(w>=1920&&h>=720||w>=1350&&h>=1080)return 1080;
   if(w>=1280&&h>=480)return 720;
   return Math.min(h,719);
 }

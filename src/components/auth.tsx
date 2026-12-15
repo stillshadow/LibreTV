@@ -91,14 +91,14 @@ export function AuthProvider({children}:{children:ReactNode}){
   return <main className="library-gate">
     <section className="library-access card">
       <div className="library-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
-        <rect x="2" y="4" width="20" height="16" rx="4"/><path d="M10 8.5v7l5.5-3.5z" strokeLinejoin="round"/>
+        <path d="M6 4.6a1.6 1.6 0 0 1 2.4-1.4l12 7.4a1.6 1.6 0 0 1 0 2.8l-12 7.4A1.6 1.6 0 0 1 6 19.4z" fill="currentColor" stroke="none"/>
       </svg></div>
-      <h1>池边影の影视小站</h1>
+      <h1>池边影的影视小站</h1>
       {!status?<><p role="status">{error||'正在验证访问权限…'}</p>
         {error&&<button className="btn-primary" onClick={recheckSession}>重新连接</button>}</>
       :!status.passwordRequired?<p>站点尚未开放，请联系站点主人。</p>
       :<form className="space-y-4" onSubmit={event=>{event.preventDefault();void login()}}>
-        <p className="text-muted text-sm">输入站点密码，进入影视小站。</p>
+        <p className="text-muted text-sm">输入站点密码，挑一部今晚想看的电影。</p>
         <input className="input w-full" type="password" aria-label="站点密码" placeholder="站点密码" autoComplete="current-password"
           value={password} disabled={busy} onChange={event=>setPassword(event.target.value)} required/>
         {error&&<p role="alert" className="text-sm text-danger">{error}</p>}

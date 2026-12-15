@@ -5,6 +5,7 @@ import {badge,compareEpisode,formatTime,issues,optionsFor,score,saved,tier,
   type CatalogItem,type Line,type Group,type Progress,type Setting,type Option,type Film,type Picture} from '@/lib/screen';
 import {cacheSample,films,invalidateSamples,lines,parallel,sample,type Write} from '@/lib/screen-client';
 import {Icon} from './icon';
+import {FilmCredit} from './film-credit';
 import {ScreenPlayer} from './screen-player';
 
 type WatchProps={
@@ -21,7 +22,7 @@ export function qualityDescription(item:Option){
   return [size?flag+' '+badge(size):flag,size&&size.width+'×'+size.height,
     !s.measured&&s.declared&&problem,
     s.format,s.bitrate&&((s.hls?'标称 ':'平均 ')+(s.bitrate/1000000).toFixed(1)+' Mbps'),
-    s.latency!==undefined&&s.latency+' ms'].filter(Boolean).join(' · ');
+    s.cached?'缓存结果':s.latency!==undefined&&s.latency+' ms'].filter(Boolean).join(' · ');
 }
 export function ScreenWatch({viewer,group,progress,setting,sources,write,close,toggle,favorite,fromLibrary}:WatchProps){
   const [found,setFound]=useState<Line[]>([]);
@@ -57,15 +58,17 @@ export function ScreenWatch({viewer,group,progress,setting,sources,write,close,t
     };
     const resolve=async()=>{
       setBusy(true);
-      await parallel(group.versions,5,signal,collect);
-      if(fromLibrary||!group.versions.length){
-        await parallel(sources,5,signal,async source=>{
+      // A stalled primary provider must not hold back all alternatives.
+      const primary=parallel(group.versions,4,signal,collect);
+      if((fromLibrary||!group.versions.length)&&!sources.some(s=>s.kind==='collection'&&s.id===group.source)){
+        await parallel(sources.filter(s=>s.kind!=='collection'&&!group.versions.some(f=>f.source===s.id)),4,signal,async source=>{
           try{
             const matches=await films(viewer,source.id,group.title,signal);
             for(const row of matches)if(!signal.aborted&&row.key===group.key)await collect(row);
           }catch{/* Other sources are independent. */}
         });
       }
+      await primary;
       if(!signal.aborted)setBusy(false);
     };
     void resolve();
@@ -79,9 +82,9 @@ export function ScreenWatch({viewer,group,progress,setting,sources,write,close,t
     setOptions(prev=>candidates.map(c=>prev.find(p=>p.episode.ticket===c.episode.ticket)||c));
     const video=document.createElement('video');
     const supported=!!video.canPlayType('video/webm');
-    void parallel(candidates,4,signal,async item=>{
+    void parallel(candidates,6,signal,async item=>{
       try{
-        const info=await sample(viewer,group,item,signal);
+        const info=await sample(viewer,group,item,signal,round>0);
         if(signal.aborted)return;
         const codec=info.codec?.split(',').map(c=>c.trim()).find(c=>/^(?:hvc1|hev1|av01|dvh1|dvhe)\./i.test(c));
         const mime='video/mp4; codecs="'+codec+'"';
@@ -93,7 +96,7 @@ export function ScreenWatch({viewer,group,progress,setting,sources,write,close,t
       }
     });
     return ()=>run.abort();
-  },[found,viewer,group,active]);
+  },[found,viewer,group,active,round]);
   const ranked=useMemo(()=>[...options].sort((a,b)=>score(b,preference)-score(a,preference)||
     Number(b.line.key===initial.current?.line)-Number(a.line.key===initial.current?.line)),[options,preference]);
   const latest=useRef(ranked);latest.current=ranked;
@@ -101,7 +104,7 @@ export function ScreenWatch({viewer,group,progress,setting,sources,write,close,t
   const hasOptions=options.length>0;
   useEffect(()=>{
     if(!active||!hasOptions)return;
-    const timer=setTimeout(()=>setReady(true),preference==='quality'?3300:preference==='smooth'?750:1850);
+    const timer=setTimeout(()=>setReady(true),preference==='quality'?2200:preference==='smooth'?650:1250);
     return ()=>clearTimeout(timer);
   },[active,hasOptions,preference]);
   useEffect(()=>{
@@ -143,8 +146,8 @@ export function ScreenWatch({viewer,group,progress,setting,sources,write,close,t
   function actual(size:Picture){
     if(!selected)return;
     const item=latest.current.find(p=>p.episode.ticket===selected.episode.ticket);
-    if(!item||tier(item.sample)>=tier(size))return;
-    const data=cacheSample(viewer,group,item,{...item.sample,...size,measured:true,failed:false,problem:undefined});
+    if(!item||item.sample?.measured&&item.sample.width===size.width&&item.sample.height===size.height)return;
+    const data=cacheSample(viewer,group,item,{...item.sample,...size,measured:true,failed:false,cached:false,until:undefined,problem:undefined});
     setOptions(prev=>prev.map(p=>p.episode.ticket===selected.episode.ticket?{...p,sample:data}:p));
   }
   function refresh(){
@@ -178,7 +181,8 @@ export function ScreenWatch({viewer,group,progress,setting,sources,write,close,t
         <button onClick={refresh} title="更新播放地址"><Icon name="refresh"/>刷新线路</button>
       </div>
       <p className="synopsis">{group.summary}</p>
-      {group.source==='openfilms'&&<a href="/open-films.txt" target="_blank" rel="noreferrer">开放电影署名与许可 ↗</a>}
+      {group.credit&&<FilmCredit credit={group.credit}/>}
+      {sources.some(s=>s.kind==='collection'&&s.id===group.source)&&<a href="/open-films.txt" target="_blank" rel="noreferrer">开放电影署名与许可 ↗</a>}
     </div>
     <aside className="watchPanel">
       <div className="switcher">
@@ -193,11 +197,12 @@ export function ScreenWatch({viewer,group,progress,setting,sources,write,close,t
         </select>
         <div className="lineList">
           {ranked.map(p=><button key={p.episode.ticket} aria-pressed={p.episode.ticket===selected?.episode.ticket} onClick={()=>choose(p)}>
-            <strong>{p.line.source} · {p.line.name}</strong><small>{qualityDescription(p)}</small>
+            <strong>{p.line.source} · {p.line.name}</strong>
+            <small>{qualityDescription(p)}</small>
           </button>)}
           {!busy&&!options.length&&<p>此集暂时没有匹配的线路</p>}
         </div>
-        <small className="probeHelp">线路显示服务端抽样尺寸与等待时间。正在播放的尺寸见视频下方。</small>
+        <small className="probeHelp">实测来自视频画面，标称来自播放列表。刷新线路可重新检测。</small>
       </>}
       <details><summary>连播与片头片尾</summary>
         <label><input type="checkbox" checked={setting.next} onChange={e=>write('settings',{...setting,next:e.target.checked})}/>自动播放下一集</label>

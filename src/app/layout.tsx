@@ -4,10 +4,10 @@ import { Providers } from '@/components/providers';
 
 export const metadata: Metadata = {
   title: {
-    default: '池边影の影视小站',
-    template: '%s - 池边影の影视小站',
+    default: '池边影的影视小站',
+    template: '%s - 池边影的影视小站',
   },
-  description: '聚合在线片源，选择清晰线路，按成员同步收藏和观看进度。',
+  description: '选几个喜欢的类型，发现适合你的电影。按实测画质选择线路，同步收藏和观看进度。',
   robots: { index: false, follow: false, noarchive: true },
   manifest: '/manifest.webmanifest',
   // 图标沿用 stillshadow.com 标识，并加入 TV 字样；同一张 SVG 导出多尺寸 + favicon.ico 兜底。

@@ -7,8 +7,9 @@
   display: grid;
   place-items: center;
   padding: 20px;
-  background: radial-gradient(ellipse at top, rgb(var(--c-accent) / .09), transparent 62%), rgb(var(--c-page));
-  color: rgb(var(--c-content));
+  background: radial-gradient(ellipse 58% 60% at 28% 34%,#153e428f,transparent),radial-gradient(ellipse 50% 67% at 73% 67%,#382a4480,transparent),#090f16;
+  color: #f3f6f7;
+  color-scheme:dark;
 }
 .library-gate .library-access {
   width: min(100%, 396px);
@@ -17,14 +18,22 @@
   gap: 20px;
   text-align: center;
   border-radius: 22px;
-  box-shadow: 0 16px 56px rgb(0 0 0 / .08);
+  background: #111d27eb;
+  border:1px solid #95dacf24;
+  box-shadow: 0 20px 76px #03070f66;
 }
-.library-access h1 {font-size: 23px; font-weight: 650; line-height: 1.25}
+.library-access h1 {font-size: clamp(19px,5.4vw,24px); font-weight: 650; line-height: 1.25}
 .library-access p {line-height: 1.7}
+.library-access p.text-muted {color:#afbfcd}
+.library-access .input{background:#081219;border:1px solid #314752;color:#f0f7f8}
+.library-access .input:focus-visible{outline:2px solid #92ebd4;outline-offset:2px}
+.library-access .btn-primary{background:#92ebd4;color:#0b2924;font-weight:620}
+.library-access .btn-primary:enabled:hover{background:#b6f8e6}
+.library-access p.text-danger{color:#ffaaa7}
 .library-access :is(.btn-primary,.input) {min-height: 44px; font-size: 16px}
 .library-mark {
-  display:grid;place-items:center;width:52px;height:52px;border-radius:15px;margin:auto;
-  background:rgb(var(--c-accent));color:rgb(var(--c-on-accent))
+  display:grid;place-items:center;width:52px;height:52px;border-radius:50% 50% 50% 16%;margin:auto;
+  background:linear-gradient(150deg,#c2ffdf,#71d9cb);color:#0a2421
 }
 .library-mark svg {width:30px;height:30px}
 

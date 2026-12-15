@@ -2,6 +2,9 @@ import crypto from 'node:crypto';
 import {json,memberCounts} from '@/lib/screen-member';
 import {hasPassword,readAccess,rotate} from '@/lib/private-access';
 import {catalog,adminSources,saveCatalog,active} from '@/lib/screen-catalog';
+import {cinemaStatus,configureRank,validRankChange} from '@/lib/pan-rank';
+import {tastes} from '@/lib/screen-taste';
+import {discover} from '@/lib/screen-discover';
 import {auditSource} from '@/lib/screen-audit';
 
 export const runtime = 'nodejs';
@@ -35,10 +38,26 @@ export async function POST(req: Request) {
   if (!body || body.length > 4096 || !authentic(req,body)) return denied();
   let input;
   try { input = JSON.parse(body); } catch { return json({error:'请求无效'},400); }
-  if (!['status','password','revoke','sources','audit'].includes(input?.action)) return json({error:'未知操作'},400);
+  if (!['status','password','revoke','sources','audit','rank','coverage'].includes(input?.action)) return json({error:'未知操作'},400);
   try {
     let access = await readAccess();
-    if(input.action==='audit'){
+    // A signed catalogue check can warm the genre cache without ever
+    // creating a visitor, reading a member or requesting a paid ranking.
+    if(input.action==='coverage'){
+      if(input.revision!==access.revision)return json({error:'请刷新目录'},409);
+      const genres=tastes(input.genres);
+      if(!genres)return json({error:'请选择有效类型'},400);
+      const started=Date.now();
+      const cards=await discover(crypto.randomUUID(),genres,req.signal);
+      return json({count:cards.length,posters:cards.filter(f=>f.poster).length,
+        indexed:cards.filter(f=>f.poster?.startsWith('/api/media?')).length,elapsedMs:Date.now()-started});
+    }
+    if(input.action==='rank'){
+      if(input.revision!==access.revision)return json({error:'请刷新站点设置'},409);
+      if(typeof input.cinema!=='boolean'||input.automatic!==undefined||input.organize!==undefined||!validRankChange(input))
+        return json({error:'请检查 DeepSeek 密钥和每日上限'},400);
+      if(!await configureRank(input))return json({error:'选片设置已变化，请刷新后重试'},409);
+    }else if(input.action==='audit'){
       const source=active(await catalog()).find(r=>r.id===input.id);
       if(!source||input.revision!==access.revision)return json({error:'请刷新目录'},409);
       return json(await auditSource(source,typeof input.query==='string'?input.query.trim().slice(0,80):''));
@@ -59,8 +78,8 @@ export async function POST(req: Request) {
       if (!next) return conflict();
       access = next;
     }
-    const sources=adminSources(await catalog());
+    const [sources,ai,counts]=await Promise.all([catalog().then(adminSources),cinemaStatus().catch(()=>null),memberCounts().catch(()=>null)]);
     return json({version:process.env.APP_VERSION || 'dev',revision:access.revision,changed:access.changed,
-      protected:hasPassword(access),pan:false,search:sources.active>0,sources,counts:await memberCounts().catch(()=>null)});
+      protected:hasPassword(access),pan:false,search:sources.active>0,sources,ai,counts});
   } catch { return json({error:'访问设置暂时不可用'},503); }
 }
