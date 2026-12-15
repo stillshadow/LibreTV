@@ -1,8 +1,10 @@
 'use client';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
+import {adviceMap,directorySample,type DirectoryAdvice,type FileHints} from '@/lib/pan-suggestions';
 import {CLI_LIBRARY,previewLink,type PanFile,type PanHistory,type PanShare,type PanSource} from '@/lib/pan-model';
 import {newListing,scanVideos,type ShareRunner} from '@/lib/pan-browser';
 import {EpisodeList} from './pan-episodes';
+import {preparePlayer} from './pan-player';
 import {request,msg,size} from './pan-request';
 import {FavoriteButton,type ShelfControls} from './pan-search';
 
@@ -83,13 +85,41 @@ export function Connection({account,granted,refresh,ready,guest}:ConnectionProps
 
 type Props=Omit<ConnectionProps,'ready'>&{
   runner:ShareRunner;share:PanShare;current?:string;history:PanHistory[];failed:boolean;
-  play:(file:Pick<PanFile,'id'|'name'>,source:PanSource)=>void;
+  play:(file:Pick<PanFile,'id'|'name'>&{size?:number},source:PanSource)=>void;
   onEmpty:(id:string,hidden:boolean)=>void;shelf:ShelfControls;
 };
+function useSuggestions(account:string,files:PanFile[],busy:boolean){
+  const [hints,setHints]=useState<FileHints>(),[state,setState]=useState('');
+  const [manual,setManual]=useState(0);
+  const sample=useMemo(()=>directorySample(files),[files]);
+  const started=useRef(false),controller=useRef<AbortController|null>(null);
+  useEffect(()=>()=>controller.current?.abort(),[]);
+  useEffect(()=>{
+    if(busy||!sample.length||started.current)return;
+    const timer=setTimeout(()=>{
+      started.current=true;
+      const job=controller.current=new AbortController();
+      setState('working');
+      void request<DirectoryAdvice>('organize',{account,tickets:sample.map(f=>f.analysis),automatic:manual===0},
+        undefined,undefined,job.signal).then(result=>{
+        if(!job.signal.aborted){setHints(adviceMap(sample,result));setState('done')}
+      }).catch(e=>{if(!job.signal.aborted)setState(manual===0?'自动分析未应用，仍可直接选片。':msg(e))});
+    },manual===0?600:0);
+    return()=>clearTimeout(timer);
+  },[account,busy,manual,sample]);
+  const retry=()=>{started.current=false;setManual(n=>n+1)};
+  return {hints,note:!sample.length?null:<div className="flex items-center flex-wrap gap-1 text-xs text-muted" role="status">
+    {state==='done'?'DeepSeek 已辅助识别版本和集数，请以文件名为准。':
+      !state||state==='working'?'DeepSeek 分析分享文件名、所在目录名和大致大小，可直接选片。':state}
+    {!!state&&state!=='working'&&state!=='done'&&<button className="btn-ghost text-accent" disabled={busy} onClick={retry}>手动分析</button>}
+  </div>};
+}
 export function SharePanel({runner,share,current,history,play,onEmpty,shelf,failed,...connection}:Props){
   const [ready,setReady]=useState(false),[reading,setReading]=useState(false);
   const [revision,setRevision]=useState(0),[error,setError]=useState(''),[saving,setSaving]=useState('');
+  const [phase,setPhase]=useState('');
   const [list,setList]=useState(newListing),[videos,setVideos]=useState<PanFile[]>([]);
+  const suggestions=useSuggestions(connection.account,videos,reading||!!saving||!ready);
   const mounted=useRef(true),writing=useRef(false);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
   useEffect(()=>{
@@ -106,14 +136,15 @@ export function SharePanel({runner,share,current,history,play,onEmpty,shelf,fail
   const known=(id:string)=>failed&&current===id?undefined:watched.find(h=>h.source?.videoId===id);
   async function watch(file:PanFile){
     if(writing.current)return;
+    preparePlayer(file.name,file.size);
     const saved=known(file.id),source={share,videoId:file.id};
-    if(saved){play(saved,source);return}
+    if(saved){play({...saved,size:file.size},source);return}
     const entry=list.videos.get(file.id);
     if(!entry||!ready)return;
     writing.current=true;
-    setSaving(file.name);setError('');
+    setSaving(file.name);setError('');setPhase('');
     try{
-      const result=await runner.watch(share,entry.location,file.id,()=>mounted.current,entry.file);
+      const result=await runner.watch(share,entry.location,file.id,()=>mounted.current,entry.file,setPhase);
       if(mounted.current)play(result,source);
     }catch(e){if(mounted.current)setError(msg(e))}
     finally{writing.current=false;if(mounted.current)setSaving('')}
@@ -132,7 +163,11 @@ export function SharePanel({runner,share,current,history,play,onEmpty,shelf,fail
       runner.clear(share);setList(newListing());setVideos([]);setError('');
     }}>重新读取目录</button>}
     <Connection {...connection} ready={setReady}/>
-    {saving?<p role="status" className="text-accent text-sm break-all">{connection.guest?'家庭主机正在准备视频，稍后自动播放':'正在核对网盘，保存后自动播放'}「{saving}」…</p>:
+    {saving?<div role="status" className="space-y-1 text-sm">
+      <p className="text-accent">{phase==='submitted'||phase==='uncertain'?'正在确认入库，确认后自动播放':
+        phase==='running'||phase==='committed'?'正在转存所选视频':phase==='queued'?'等待主机接收':'核对已保存的视频'}…</p>
+      <p className="text-muted truncate" title={saving}>{saving}</p>
+    </div>:
       reading&&<p role="status" className="text-sm text-muted">已读 {list.pages} 页 · 找到 {videos.length} 个视频 · 可直接选集</p>}
     {error&&<p role="alert" className="text-sm text-warning">{error}</p>}
     {!!videos.length&&<>
@@ -140,7 +175,8 @@ export function SharePanel({runner,share,current,history,play,onEmpty,shelf,fail
         <summary className="cursor-pointer">仅保存所选视频到你的网盘 · 查看位置</summary>
         <p>已有文件可直接播放。看完可在百度网盘的 {CLI_LIBRARY} 中删除，收藏会保留。</p>
       </details>}
-      <EpisodeList files={videos} collection={share.title} current={failed?undefined:current} play={file=>void watch(file)} size={size} disabled={!!saving||!ready}
+      {!reading&&suggestions.note}
+      <EpisodeList files={videos} hints={suggestions.hints} collection={share.title} current={failed?undefined:current} play={file=>void watch(file)} size={size} disabled={!!saving||!ready}
         action={file=>known(file.id)?'继续观看':connection.guest?'点播并观看':failed&&file.id===current?'重新保存并观看':'保存并观看'}/>
     </>}
     {!reading&&!list.pending.length&&!videos.length&&<p role="status" className="text-muted">这个分享中没有找到可播放的视频，已从本次搜索隐藏。</p>}

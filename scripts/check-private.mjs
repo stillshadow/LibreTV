@@ -125,15 +125,17 @@ try {
   assert.equal((await admin(status,{alter:'{"action":"revoke"}'})).status,403);
   const snapshot=await admin(status);assert.equal(snapshot.status,200,'paired workstation');
   const view=await snapshot.json();assert.deepEqual(view.counts,{accounts:2,records:2});
-  if(guestMode)await checkGuest({call,get,post,admin,identity,siteA,siteB,state,view});
   assert.doesNotMatch(JSON.stringify(view),/private-|同名用户|verifier/);
   assert.equal(view.ai.enabled,false);
-  const setting={action:'rank',revision:view.revision,aiRevision:view.ai.revision,key:'sk-'+crypto.randomBytes(16).toString('hex'),remove:false,limit:2};
+  const setting={action:'rank',revision:view.revision,aiRevision:view.ai.revision,key:'sk-'+crypto.randomBytes(16).toString('hex'),
+    remove:false,limit:guestMode?6:2,automatic:true,organize:true};
   assert.equal((await post('/api/owner',setting,a.cookie)).status,403);
   assert.equal((await admin({...setting,key:'bad'})).status,400);
   const configured=await admin(setting);assert.equal(configured.status,200);
   const statusAI=await configured.json();assert.equal(statusAI.ai.enabled,true);
-  assert.equal(statusAI.ai.limit,2);assert(!JSON.stringify(statusAI).includes(setting.key));
+  assert.equal(statusAI.ai.limit,setting.limit);assert(!JSON.stringify(statusAI).includes(setting.key));
+  assert(statusAI.ai.automatic&&statusAI.ai.organize);
+  if(guestMode)await checkGuest({call,get,post,admin,identity,siteA,siteB,state,view:statusAI});
   assert.equal((await admin(setting)).status,409);
   assert.equal((await get('/api/pan/state',a.cookie)).status,200);
   assert.equal((await post('/api/pan/refine',{account:b.id,ticket:'bad'},a.cookie)).status,409);

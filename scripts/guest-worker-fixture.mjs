@@ -7,9 +7,18 @@ let destination='';
 const listing=(...list)=>Response.json({errno:0,list});
 globalThis.fetch=async(input,init)=>{
   const url=new URL(typeof input==='string'?input:input.url||input.href),p=url.searchParams;
+  if(url.href==='https://api.deepseek.com/chat/completions'){
+    const payload=JSON.parse(init.body);
+    if(payload.model!=='deepseek-flash'||payload.thinking?.type!=='disabled'||/dB12|pan\.baidu|900719|choice|permit|sk-/.test(init.body))
+      throw Error('Unexpected prompt data');
+    const data=JSON.parse(payload.messages[1].content);
+    const reply=data.files?{main:0,extras:[1],movies:[0]}:{order:[0,1],light:1,aliases:['家庭样片']};
+    return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(reply)}}]});
+  }
   if(url.hostname==='apiok.us'&&p.get('apikey')==='fixture'){
     if(url.pathname.endsWith('/search'))return Response.json({code:0,result:{items:[
-      {title:'家庭试播',platform:'baidu',shareUrl:'https://pan.baidu.com/s/1fixture',sharePwd:'dB12'}]}});
+      {title:'家庭试播',platform:'baidu',shareUrl:'https://pan.baidu.com/s/1fixture',sharePwd:'dB12'},
+      {title:'家庭试播 1080p',platform:'baidu',shareUrl:'https://pan.baidu.com/s/1fixture2',sharePwd:'dB12'}]}});
     if(url.pathname.endsWith('/validate'))return Response.json({code:0,result:{valid:true,status:'valid'}});
   }
   if(url.hostname==='pan.baidu.com'&&p.has('access_token')){

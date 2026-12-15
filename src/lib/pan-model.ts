@@ -1,4 +1,4 @@
-export type PanFile = { id: string; name: string; path: string; folder: boolean; size: number; choice?:string };
+export type PanFile = { id: string; name: string; path: string; folder: boolean; size: number; choice?:string; analysis?:string };
 export type PanShare = { id: string; title: string; url: string; password: string; size: number; permit?:string };
 export type PanAccount = { id: string; name: string; membership: number; paths: string[] };
 export type PanSource = {share:PanShare; videoId:string};

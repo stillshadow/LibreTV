@@ -1,0 +1,24 @@
+Original-quality playback components
+
+Mediabunny, @mediabunny/truehd, @mediabunny/dts, @mediabunny/ac3 and
+@mediabunny/aac-encoder 1.66.7 are distributed under the Mozilla Public
+License 2.0. See MPL-2.0.txt. Copyright Vanilagy and contributors.
+
+Corresponding source, build instructions and extension sources
+https://github.com/Vanilagy/mediabunny/tree/58f25e184a75d9a83406c5d2e5c20d385aee325f
+https://github.com/Vanilagy/mediabunny/tree/58f25e184a75d9a83406c5d2e5c20d385aee325f/packages
+
+The optional audio extensions use WebAssembly builds of FFmpeg under
+the GNU Lesser General Public License, version 2.1 or later.
+See LGPL-2.1.txt and FFmpeg.txt. Copyright the FFmpeg developers.
+
+FFmpeg source used by the extensions
+https://github.com/FFmpeg/FFmpeg/tree/60a2818f76dcd1fee3155b1791304af104a0fc1b
+
+To rebuild or replace the audio libraries, use the commands in each
+extension's README at the Mediabunny revision above with Emscripten 4.0.21.
+The AC-3 build uses the following upstream configuration patch
+https://github.com/Vanilagy/mediabunny/blob/58f25e184a75d9a83406c5d2e5c20d385aee325f/packages/ac3/patches/ffmpeg-ac3-encoder-audio-frame-queue.patch
+
+Install the locally rebuilt packages in the site checkout, replacing the
+pinned package versions, and run npm run cf:build to produce new bundles.

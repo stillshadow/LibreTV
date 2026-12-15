@@ -1,4 +1,5 @@
 import {validId, validPath, videoName, type PanFile, type PanShare} from './pan-model';
+import {pollInterval} from './pan-playback';
 
 type Page={dir:string;page:number};
 type ReadPage=Page & {items:PanFile[];more:boolean};
@@ -25,13 +26,15 @@ export function createRunner(call:Call,delay=wait){
     tail=value.then(()=>{},()=>{});
     return value;
   }
-  async function run(input:Record<string,unknown>,live:Live){
+  async function run(input:Record<string,unknown>,live:Live,progress?:(phase:string)=>void){
     if(!live())throw Error('已取消');
+    const started=Date.now();
     let result=await call(input);
     const job=result.job;
     for(let i=0;job&&!result.file&&result.phase!=='choose';i++){
-      if(i>=80)throw Error(input.op==='browse'?'读取资源超时，请重试。':input.permit?'主机还在准备这集，请稍后再打开。':'暂未确认保存结果，请稍后检查网盘文件。');
-      await delay(i<3?480:i<8?900:i<18?1800:4500);
+      if(i>=240||Date.now()-started>=310000)throw Error(input.op==='browse'?'读取资源超时，请重试。':input.permit?'主机还在准备这集，请稍后再打开。':'暂未确认保存结果，请稍后检查网盘文件。');
+      if(live())progress?.(result.phase||'queued');
+      await delay(pollInterval(i,result.phase));
       result=await call({op:'poll',job});
     }
     return result;
@@ -59,11 +62,11 @@ export function createRunner(call:Call,delay=wait){
       }
       return {items:result.items,more:!!result.more};
     }),
-    watch:(share:PanShare,page:Page,select:string,live:Live,file?:PanFile)=>enqueue(async()=>{
+    watch:(share:PanShare,page:Page,select:string,live:Live,file?:PanFile,progress?:(phase:string)=>void)=>enqueue(async()=>{
       if(!validId(select))throw Error('请选择一个视频。');
       if(share.permit&&(!file?.choice||file.id!==select||file.folder))throw Error('请重新打开资源选择视频。');
       const choice=share.permit?{permit:share.permit,choice:file?.choice,name:file?.name,size:file?.size,confirm:true}:{};
-      const result=await run({op:'start',url:share.url,password:share.password,...page,select,...choice},live);
+      const result=await run({op:'start',url:share.url,password:share.password,...page,select,...choice},live,progress);
       if(!result.file||result.file.folder||!videoName(result.file.name))throw Error('未能确认所选视频，请重新查看资源。');
       return result.file;
     })

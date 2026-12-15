@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {wrap,unwrap} from './pan-seal';
 import { NextResponse } from 'next/server';
 import { SESSION_COOKIE } from './auth';
 import { DEFAULT_LIBRARY, libraryGrants, readableLibraries, type PanFile } from './pan-model';
@@ -195,11 +196,11 @@ export async function verifyTransferDirectory(current:PanSession,id:string,pairi
   const file=fileFrom(Array.isArray(meta.list)?meta.list[0]:null);
   if(!file?.folder||file.id!==id||file.path!==CLI_LIBRARY)throw new PanUpstreamError('两端未能核对同一影视库，请确认百度账号和目录。');
 }
-export async function libraryVideo(current:PanSession,id:string,download:boolean){
+export async function libraryVideo(current:PanSession,id:string,download:boolean|'playlist'){
   const primary=rootFor(current);
   if(current.receipt&&(!download||current.receipt.id!==id))throw Error('点播记录不匹配');
   if(!download&&(primary===CLI_LIBRARY||current.readOnly))throw Error('此影视库为只读目录');
-  const meta=await baidu('/rest/2.0/xpan/multimedia',{method:'filemetas',fsids:'['+id+']',dlink:download?'1':'0',access_token:current.token});
+  const meta=await baidu('/rest/2.0/xpan/multimedia',{method:'filemetas',fsids:'['+id+']',dlink:download===true?'1':'0',access_token:current.token});
   const row=Array.isArray(meta.list)?meta.list[0]:null,file=fileFrom(row);
   if(!file||file.id!==id||file.folder||!videoName(file.name)||!inLibrary(download?readRoot(current.account.paths,file.path):primary,file.path))throw Error('该文件不存在或不属于影视库');
   if(current.receipt&&(file.path!==current.receipt.path||file.size!==current.receipt.size))throw Error('视频已移动或更改');
@@ -211,13 +212,34 @@ export async function deleteLibraryVideo(current:PanSession,id:string,expectedPa
   const data=await baidu('/rest/2.0/xpan/file',{method:'filemanager',opera:'delete',access_token:current.token},new URLSearchParams({async:'0',filelist:JSON.stringify([file.path])}));
   if(Number(data.errno)!==0||!Array.isArray(data.info)||!data.info.some(item=>item&&item.path===file.path&&Number(item.errno)===0)||data.info.some(item=>!item||Number(item.errno)!==0))throw Error('未确认网盘删除成功，请刷新影视库核对');
 }
-export async function streamFile(req:Request,current:PanSession,id:string,download:boolean) {
-  if(current.receipt&&download)return json({error:'访客仅可播放'},403);
+// Browsers often read a short prefix, the MP4 index at the end and then the
+// body. Reuse the verified final redirect for those probes only. Each request
+// still passes the site/login/guest receipt gates. No media bytes are cached.
+const redirects=new Map<string,{until:number;sealed:string}>();
+type VideoTarget={href:string;file:PanFile};
+function rangeKey(req:Request,current:PanSession,id:string,download:boolean){
+  const nonce=new URL(req.url).searchParams.get('play');
+  if(download||!process.env.PROXY_SECRET||!nonce||!/^[a-f0-9-]{36}$/.test(nonce))return '';
+  return crypto.createHash('sha256').update(JSON.stringify(['media-range',nonce,current.token,current.account.id,
+    current.account.paths,current.receipt,id])).digest('hex');
+}
+async function videoTarget(current:PanSession,id:string){
   const {row,file}=await libraryVideo(current,id,true);
   if(typeof row.dlink!=='string')throw Error('无法读取该视频的下载链接');
-  let target=baiduMedia(row.dlink);target.searchParams.set('access_token',current.token);
+  const target=baiduMedia(row.dlink);target.searchParams.set('access_token',current.token);
+  return {href:target.href,file};
+}
+export async function streamFile(req:Request,current:PanSession,id:string,download:boolean) {
+  if(current.receipt&&download)return json({error:'访客仅可播放'},403);
   const range=req.headers.get('range');
   if(range&&!/^bytes=(?:\d+-\d*|-\d+)$/.test(range))return json({error:'无效的读取范围'},416);
+  const key=rangeKey(req,current,id,download),entry=key&&redirects.get(key);
+  let warm:VideoTarget|undefined;
+  if(entry&&entry.until>Date.now()&&range&&!range.startsWith('bytes=0-')){
+    try{warm=unwrap<VideoTarget>('probe:'+key,entry.sealed)}catch{redirects.delete(key)}
+  }
+  let {href,file}=warm??await videoTarget(current,id);
+  let target=baiduMedia(href);
   const headers:Record<string,string>={'User-Agent':'pan.baidu.com','Accept-Encoding':'identity'};
   if(range)headers.Range=range;
   for(let hop=0;hop<5;hop++){
@@ -227,12 +249,21 @@ export async function streamFile(req:Request,current:PanSession,id:string,downlo
       if(!location)throw Error('网盘下载链接失效');
       target=baiduMedia(new URL(location,target).href);continue;
     }
+    if(warm&&(![200,206].includes(response.status)||/json|text\/(?:html|plain)/i.test(response.headers.get('content-type')||''))){
+      await response.body?.cancel();redirects.delete(key);warm=undefined;
+      ({href,file}=await videoTarget(current,id));target=baiduMedia(href);hop=-1;continue;
+    }
     if(response.status===416){await response.body?.cancel();return new Response(null,{status:416,headers:{'Content-Range':response.headers.get('content-range')||'bytes */'+file.size,'Cache-Control':'private, no-store'}})}
     if(![200,206].includes(response.status)||!response.body){await response.body?.cancel();throw Error('网盘未授权播放或下载，请检查会员与应用权限')}
     const sourceType=response.headers.get('content-type')||'';
     if(/json|text\/html|text\/plain/i.test(sourceType)){await response.body.cancel();throw Error('网盘拒绝读取此视频，请在官网确认权限')}
     const ext=file.name.split('.').at(-1)?.toLowerCase()||'';
-    const mime:Record<string,string>={mp4:'video/mp4',m4v:'video/mp4',webm:'video/webm',ogv:'video/ogg',mov:'video/quicktime'};
+    if(key&&!warm&&response.status===206&&target.href.length<=8192){
+      for(const [id,row] of redirects)if(row.until<=Date.now())redirects.delete(id);
+      if(redirects.size>=64)redirects.delete(redirects.keys().next().value!);
+      redirects.set(key,{until:Math.min(current.expires,Date.now()+15000),sealed:wrap('probe:'+key,{href:target.href,file})});
+    }
+    const mime:Record<string,string>={mp4:'video/mp4',m4v:'video/mp4',webm:'video/webm',ogv:'video/ogg',mov:'video/quicktime',mkv:'video/x-matroska',ts:'video/mp2t'};
     const out=new Headers({'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Type':download?'application/octet-stream':mime[ext]||'application/octet-stream'});
     for(const key of ['content-range','accept-ranges','content-length']){const value=response.headers.get(key);if(value)out.set(key,value)}
     if(download)out.set('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(file.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16)));

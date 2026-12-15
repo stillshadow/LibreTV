@@ -15,7 +15,7 @@ import {CLI_LIBRARY,type PanAccount,type PanFile,type PanHistory,type PanShare,t
 const tabs=[['search','找资源'],['favorites','我的影视库'],['history','观看历史']] as const;
 type Tab=typeof tabs[number][0]|'files';
 type View='browse'|'share'|'watch';
-type Playing={id:string;name:string;resume:number;source?:PanSource;siblings?:PanFile[];instance:number};
+type Playing={id:string;name:string;bytes?:number;resume:number;source?:PanSource;siblings?:PanFile[];instance:number};
 
 export function PanHome(){
   const auth=useAuth();
@@ -104,7 +104,7 @@ export function Cinema({state,account,refresh,connectionError}:{state:PanState;a
     }
     setView(next);setNotice('');window.scrollTo(0,0);
   }
-  function play(file:Pick<PanFile,'id'|'name'>,source?:PanSource,siblings?:PanFile[]){
+  function play(file:Pick<PanFile,'id'|'name'>&{size?:number},source?:PanSource,siblings?:PanFile[]){
     if(playing?.id===file.id&&!failed){enter('watch');return}
     void persist(true);last.current=0;enter('watch');
     const record=history.find(item=>item.id===file.id)??(source&&history.find(item=>
@@ -112,7 +112,8 @@ export function Cinema({state,account,refresh,connectionError}:{state:PanState;a
     const ref=source??record?.source;
     setShare(ref?.share??null);
     setFailed(false);
-    setPlaying({id:file.id,name:file.name,resume:record?.position??0,source:ref,siblings,instance:++instance.current});
+    const resume=record&&record.position<record.duration-3?record.position:0;
+    setPlaying({id:file.id,name:file.name,bytes:file.size,resume,source:ref,siblings,instance:++instance.current});
   }
   const playLocal=(file:PanFile,files:PanFile[])=>play(file,undefined,files);
   const open=(value:PanShare)=>{enter('share');setShare(value)};
@@ -184,7 +185,7 @@ export function Cinema({state,account,refresh,connectionError}:{state:PanState;a
         <span>{[historyError,favoriteError].filter(Boolean).join(' · ')}</span><button className="btn-ghost" onClick={()=>void reload()}>重新同步</button>
       </div>}
       <div className={watch?'watch-layout':detail?'max-w-3xl mx-auto':'cinema-idle'}>
-        {playing&&<PanPlayer key={playing.instance} guest={guest} account={id} id={playing.id} name={playing.name} resume={playing.resume}
+        {playing&&<PanPlayer key={playing.instance} guest={guest} account={id} id={playing.id} name={playing.name} bytes={playing.bytes} resume={playing.resume}
           player={player} onFailed={setFailed} persist={persist} compact={!watch} expand={()=>enter('watch')} close={closePlayer}/>}
         {shownShare?<SharePanel key={shownShare.id} guest={guest} account={id} granted={account.paths.includes(CLI_LIBRARY)}
           refresh={refresh} runner={runner} share={shownShare} history={history} current={watch?playing?.source?.videoId:undefined} failed={watch&&failed}

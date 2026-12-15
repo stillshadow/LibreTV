@@ -1,4 +1,5 @@
 import {rankStatus,rankTicket,refine} from '@/lib/pan-rank';
+import {annotateListing,organize} from '@/lib/pan-directory';
 import {playlist,segment} from '@/lib/pan-quality';
 import {libraryVideo} from '@/lib/pan-server';
 import {guestFor,hostLink,live} from '@/lib/pan-host';
@@ -77,7 +78,7 @@ export async function GET(req:Request,{params}:Context){
       if(action==='segment')return await segment(req,reader,id,q.get('part')||'');
       const quality=q.get('quality')||'';
       if(!['480','720','1080'].includes(quality))return json({error:'无效清晰度'},400);
-      const {file}=await libraryVideo(reader,id,true);
+      const {file}=await libraryVideo(reader,id,'playlist');
       return await playlist(req,reader,id,file.path,quality);
     }
     if(guest)return json({error:'访客无权访问私人网盘'},403);
@@ -98,7 +99,7 @@ export async function POST(req:Request,{params}:Context){
   const account=current?.account.id??guest?.id;
   if(!account)return json({error:'请重新连接站点'},401);
   if(body.account!==account)return json({error:'账号已切换，请刷新页面'},409);
-  if(guest&&!['favorite','transfer','library-search','refine','search','progress','remove-history'].includes(action))
+  if(guest&&!['favorite','transfer','library-search','refine','organize','search','progress','remove-history'].includes(action))
     return json({error:'访客无权操作私人网盘'},403);
   if(action==='host-link'&&current){
     try{
@@ -117,10 +118,10 @@ export async function POST(req:Request,{params}:Context){
     try{
       if(guest){
         if(!['status','poll','start','browse'].includes(String(body.op)))return json({error:'访客无权管理主机'},403);
-        return json(await guestTransfer(guest,body));
+        return json(await annotateListing(account,await guestTransfer(guest,body)));
       }
       if(!current)return json({error:'请重新连接站点'},401);
-      const response=json(await transfer(current,body,access.scope));
+      const response=json(await annotateListing(account,await transfer(current,body,access.scope)));
       if(body.op==='pair'||body.op==='restore')rememberTransfer(req,response,current.expires);
       if(body.op==='unlink')response.cookies.delete(TRANSFER_PROOF);
       return response;
@@ -133,9 +134,10 @@ export async function POST(req:Request,{params}:Context){
     try{return json(guest?await guestSearch(guest,query):await searchLibrary(current!,query,body.recent===true))}
     catch(error){return json({error:safeFailure(error,'暂时无法搜索影视库')},502)}
   }
-  if(action==='refine'){
-    try{return json(await refine(account,body.ticket))}
-    catch(error){return json({error:safeFailure(error,'智能精排暂不可用，已保留原结果。')},502)}
+  if(action==='refine'||action==='organize'){
+    try{return json(action==='refine'?await refine(account,body.ticket,body.automatic===true):
+      await organize(account,body.tickets,body.automatic===true))}
+    catch(error){return json({error:safeFailure(error,'智能辅助暂不可用，已保留原结果。')},502)}
   }
   if(action==='search'){
     const query=typeof body.query==='string'?body.query.trim():'',page=Number(body.page||1);
@@ -160,7 +162,7 @@ export async function POST(req:Request,{params}:Context){
             const write=(row:unknown)=>{if(!stopped)controller.enqueue(encoder.encode(JSON.stringify(row)+'\n'))};
             try{
               const result=await filterValidShares(items,apiKey,undefined,share=>write({share:visible(share)}),()=>stopped||req.signal.aborted);
-              const options=rankTicket(account,query,result.items,await ai);
+              const options=rankTicket(account,query,result.items,await ai,page===1&&body.broad!==true&&!result.balanceInsufficient);
               write({...result,items:result.items.map(visible),totalPages,filtered,...options});
               if(!stopped)controller.close();
             }catch{if(!stopped)controller.error(Error('资源校验中断'))}

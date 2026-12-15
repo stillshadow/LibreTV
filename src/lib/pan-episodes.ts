@@ -1,4 +1,5 @@
 import {videoName,type PanFile} from './pan-model';
+import type {FileHints} from './pan-suggestions';
 
 const names=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
 function numberOf(value:string){
@@ -58,10 +59,28 @@ function parse(name:string,path:string,collection:string):Parsed{
 export function episode(name:string,path=''){
   return parse(name,path,'').part;
 }
-export function episodes(files:PanFile[],descending=false,collection='',original=false){
+// A model may confirm that a group is episodic, never supply an episode
+// number. Require a padded leading number and an adjacent sibling on disk.
+function leading(name:string,path:string,collection:string){
+  const stem=name.slice(0,name.lastIndexOf('.')).normalize('NFKC').trim();
+  if(movie.test([path,collection].join(' '))||/(?:^|\D)(?:19|20)\d\d(?:\D|$)|\d[.:/]\d/.test(stem.split(release,1)[0]))return;
+  const digits=stem.match(/^(?:\[(\d{2,3})\]|【(\d{2,3})】|(\d{2,3})[ _-]+)\s*[^\d.\s_-]/);
+  if(!digits)return;
+  const n=Number(digits[1]||digits[2]||digits[3]);
+  if(n>0&&n<=250)return n;
+}
+export function episodes(files:PanFile[],descending=false,collection='',original=false,hints?:FileHints){
   const groups=new Map<string,Map<number,boolean>>(),explicit=new Map<string,Set<number>>();
   const rows=files.filter(file=>!file.folder&&videoName(file.name)).map(file=>{
-    const {part,hint}=original?none:parse(file.name,file.path,collection);
+    const advice=original?undefined:hints?.get(file.id);
+    const parsed=original?none:parse(file.name,file.path,collection);
+    const part=parsed.part;
+    let hint=advice?.movie||advice?.extra?undefined:parsed.hint;
+    if(!part&&!hint&&advice?.series){
+      const number=leading(file.name,file.path,collection);
+      const dir=file.path.slice(0,file.path.lastIndexOf('/'));
+      if(number)hint={dir,number,group:JSON.stringify([dir,null]),numeric:false,padded:true};
+    }
     if(hint){
       const set=groups.get(hint.group)??new Map<number,boolean>();
       set.set(hint.number,hint.padded||!!set.get(hint.number));groups.set(hint.group,set);
@@ -91,10 +110,10 @@ export function episodes(files:PanFile[],descending=false,collection='',original
 }
 
 type EpisodeRow=ReturnType<typeof episodes>[number];
-export function episodeGroups(files:PanFile[],desc=false,term='',collection='',original=false){
+export function episodeGroups(files:PanFile[],desc=false,term='',collection='',original=false,hints?:FileHints){
   const folders=new Map<string,{key:string;title:string;rows:EpisodeRow[]}>();
   const tokens=term.normalize('NFKC').trim().toLowerCase().split(/\s+/).filter(Boolean);
-  for(const row of episodes(files,desc,collection,original)){
+  for(const row of episodes(files,desc,collection,original,hints)){
     const {file,part}=row;
     const dir=file.path.slice(0,file.path.lastIndexOf('/'));
     const season=part?.season||0;

@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {videoName,type PanFile,type PanShare} from '@/lib/pan-model';
 import {pageCache,resolution} from '@/lib/pan-discovery';
 import {EpisodeList} from './pan-episodes';
+import type {SearchAdvice} from '@/lib/pan-suggestions';
 import {request,msg,size} from './pan-request';
 
 export type ShelfControls={
@@ -21,7 +22,7 @@ export function FavoriteButton({share,shelf}:{share:PanShare;shelf:ShelfControls
     onClick={()=>shelf.toggle(share)}>{shelf.pending===share.id?'同步中…':saved?'取消收藏':'收藏'}</button>;
 }
 
-export function ResourceRows({shares,open,shelf}:Resources){
+export function ResourceRows({shares,open,shelf,best,light}:Resources&{best?:string;light?:string}){
   return <div className="grid gap-3 sm:grid-cols-2">
     {shares.map(share=><article key={share.id} className="card resource-tile flex items-center gap-2 pr-3 hover:border-accent/60">
       <button className="flex items-center gap-3 flex-1 min-w-0 text-left px-4 py-5 focus-visible:outline-accent focus-visible:-outline-offset-4"
@@ -29,6 +30,8 @@ export function ResourceRows({shares,open,shelf}:Resources){
         <span className="min-w-0 flex-1">
           <span className="break-all line-clamp-3 font-medium">{share.title}</span>
           <span className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+            {share.id===best&&<span className="quality-badge">AI 精选</span>}
+            {share.id===light&&<span className="quality-badge">流畅优先</span>}
             {resolution(share.title)&&<span className="quality-badge">{resolution(share.title)}</span>}
             {size(share.size)||'大小未知'}<span className="text-accent">查看视频 ›</span>
           </span>
@@ -44,7 +47,7 @@ type Props=Omit<Resources,'shares'>&{
   play:(file:PanFile,files:PanFile[])=>void;
   empty:ReadonlySet<string>;
 };
-type SearchResult={items:PanShare[];totalPages:number;validation?:{unknown:number};balanceInsufficient?:boolean;filtered?:number;ticket?:string;rankLimited?:boolean};
+type SearchResult={items:PanShare[];totalPages:number;validation?:{unknown:number};balanceInsufficient?:boolean;filtered?:number;ticket?:string;rankLimited?:boolean;automatic?:boolean};
 export function PanSearch({account,configured,local,play,empty,open,shelf,guest,expired}:Props){
   const [input,setInput]=useState(''),[keyword,setKeyword]=useState('');
   const [scope,setScope]=useState('title'),[lastScope,setLastScope]=useState('title');
@@ -52,7 +55,8 @@ export function PanSearch({account,configured,local,play,empty,open,shelf,guest,
   const [shares,setShares]=useState<PanShare[]>([]),[found,setFound]=useState<PanFile[]>([]);
   const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),[lookup,setLookup]=useState('');
   const [cache]=useState(()=>pageCache<SearchResult>());
-  const [ticket,setTicket]=useState(''),[ranking,setRanking]=useState(false),[order,setOrder]=useState<number[]|null>(null);
+  const [ticket,setTicket]=useState(''),[ranking,setRanking]=useState(false),[advice,setAdvice]=useState<SearchAdvice|null>(null);
+  const interacting=useRef(false);
   const [ranked,setRanked]=useState(false),[rankNote,setRankNote]=useState('');
   const epoch=useRef(0),active=useRef<AbortController|null>(null),library=useRef<AbortController|null>(null);
   useEffect(()=>()=>{epoch.current++;active.current?.abort();library.current?.abort()},[]);
@@ -63,7 +67,7 @@ export function PanSearch({account,configured,local,play,empty,open,shelf,guest,
     active.current?.abort();
     const controller=active.current=new AbortController();
     setKeyword(query);setLastScope(mode);setPage(next);setShares([]);setBusy(true);setStatus('');setBroad(wide);
-    setTicket('');setOrder(null);setRanked(false);setRanking(false);setRankNote('');
+    interacting.current=false;setTicket('');setAdvice(null);setRanked(false);setRanking(false);setRankNote('');
     if(next===1&&(query!==keyword||force)){
       library.current?.abort();
       setFound([]);setLookup('');setPages(1);
@@ -87,7 +91,8 @@ export function PanSearch({account,configured,local,play,empty,open,shelf,guest,
       if(!Array.isArray(result.items))throw Error('搜索结果不完整，请重试。');
       // Final ordering is relevance based, independent of network arrival order.
       setShares(result.items);setPages(result.totalPages);setTicket(result.ticket||'');
-      if(result.rankLimited)setRankNote('今日智能精排次数已用完。');
+      if(result.automatic&&result.ticket)void refine(result.ticket,true,id,controller.signal);
+      else if(result.rankLimited)setRankNote('今日额度已用完，仍可使用已缓存的建议。');
       if(result.balanceInsufficient)setStatus('分享搜索服务额度不足，请稍后再试。');
       else if(result.validation?.unknown)setStatus('有 '+result.validation.unknown+' 条分享暂时无法验证。');
       else{
@@ -97,18 +102,18 @@ export function PanSearch({account,configured,local,play,empty,open,shelf,guest,
     }catch(e){if(id===epoch.current)setStatus(msg(e))}
     finally{if(id===epoch.current)setBusy(false)}
   }
-  async function refine(){
-    if(order){setRanked(value=>!value);return}
-    if(!ticket||ranking)return;
-    const id=epoch.current;
+  async function refine(proof:string,automatic:boolean,id:number,signal?:AbortSignal){
     setRanking(true);setRankNote('');
     try{
-      const result=await request<{order:number[]}>('refine',{account,ticket});
-      if(id===epoch.current){setOrder(result.order);setRanked(true)}
-    }catch(e){if(id===epoch.current)setRankNote(msg(e))}
+      const result=await request<SearchAdvice>('refine',{account,ticket:proof,automatic},undefined,undefined,signal);
+      if(id===epoch.current){
+        setAdvice(result);setRanked(!automatic||!interacting.current);
+        if(automatic&&interacting.current)setRankNote('已保留当前排序，可查看 AI 精选。');
+      }
+    }catch(e){if(id===epoch.current)setRankNote(automatic?'自动精选未应用，保留本地结果。':msg(e))}
     finally{if(id===epoch.current)setRanking(false)}
   }
-  const visible=(ranked&&order?order.map(i=>shares[i]):shares).filter(s=>s&&!empty.has(s.id));
+  const visible=(ranked&&advice?.order.length?advice.order.map(i=>shares[i]):shares).filter(s=>s&&!empty.has(s.id));
   const repeat=(n=page,wide=broad,force=false)=>void search(keyword,n,lastScope,wide,force);
   return <section className="space-y-5">
     <form role="search" className={'mx-auto max-w-3xl '+(keyword?'':'search-welcome')} onSubmit={e=>{e.preventDefault();void search(input,1,scope)}}>
@@ -135,18 +140,29 @@ export function PanSearch({account,configured,local,play,empty,open,shelf,guest,
         <h2 className="font-semibold break-all">“{keyword}” <span role="status" className="text-sm text-muted font-normal">{busy?'正在验证 · ':''}{visible.length} 条分享</span></h2>
         <div className="flex gap-1 items-center flex-wrap">
           <button className="btn-ghost" aria-pressed={broad} onClick={()=>repeat(1,!broad)}>{broad?'恢复精选':'放宽筛选'}</button>
-          {ticket&&<button className="btn-ghost text-accent" aria-pressed={ranked} disabled={ranking} onClick={()=>void refine()}>{ranking?'精排中…':ranked?'恢复原排序':'智能精排'}</button>}
+          {ticket&&(!advice||!!shares.length)&&<button className="btn-ghost text-accent" aria-pressed={ranked} disabled={ranking}
+            onClick={()=>advice?setRanked(v=>!v):void refine(ticket,false,epoch.current,active.current?.signal)}>
+            {ranking?'AI 分析中…':ranked?'恢复原排序':shares.length?'AI 精选':'找其他片名'}</button>}
           <button className="btn-ghost" disabled={busy} onClick={()=>repeat(page,broad,true)}>重新搜索</button>
         </div>
       </div>
       <div className="text-xs text-muted flex flex-wrap gap-x-3 gap-y-1" role="status">
         <span>{broad?'含小文件和宽泛匹配':(lastScope==='files'?'按文件名搜索':'按标题匹配')+' · 隐藏小于 32 MiB 的分享'}</span>
         {status&&<span>{status}</span>}
-        {ticket&&!order&&<span>点「智能精排」会把搜索词和本页分享标题发送给 DeepSeek。</span>}
+        {ticket&&<span>{ranking||advice?'DeepSeek 辅助分析搜索词和分享标题':'AI 分析会将搜索词和分享标题发送给 DeepSeek。'}</span>}
         {rankNote&&<span>{rankNote}</span>}
       </div>
       {busy&&!visible.length&&<div className="search-wait" aria-hidden="true"/>}
-      <ResourceRows shares={visible} open={open} shelf={shelf}/>
+      {!!advice?.aliases?.length&&<div className="flex items-center gap-2 flex-wrap text-sm">
+        <span className="text-muted">换个片名搜</span>
+        {advice.aliases.map(alias=><button className="btn-ghost text-accent" key={alias}
+          onClick={()=>{setInput(alias);void search(alias,1,scope)}}>{alias}</button>)}
+      </div>}
+      <div onPointerDown={()=>{interacting.current=true}} onFocus={()=>{interacting.current=true}}>
+        <ResourceRows shares={visible} open={open} shelf={shelf}
+          best={ranked&&advice?shares[advice.order[0]]?.id:undefined}
+          light={ranked&&advice?.light!==undefined?shares[advice.light]?.id:undefined}/>
+      </div>
       {!busy&&!visible.length&&<p className="text-muted text-sm">没有匹配的分享。试试{!broad?'放宽筛选，或':''}改用文件名搜索。</p>}
       {(pages>1||page>1)&&<div className="flex gap-3 items-center justify-center">
         <button className="btn-ghost" disabled={busy||page<=1} onClick={()=>repeat(page-1)}>上一页</button>
