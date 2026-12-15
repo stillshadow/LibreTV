@@ -29,7 +29,10 @@ export async function GET(request:Request){
   if(range)headers.set('Content-Range','bytes '+part.start+'-'+part.end+'/'+size);
   const head=request.method==='HEAD';
   if(head)await source.body.cancel();
-  const body=head?null:range?sliceStream(source.body,part.start,part.end):source.body;
+  // Chromium opens most streams with bytes=0-. Pass the immutable body
+  // straight through in that case instead of copying every chunk into JS.
+  const whole=part.start===0&&part.end===size-1;
+  const body=head?null:whole?source.body:sliceStream(source.body,part.start,part.end);
   return new Response(body,{headers,status:range?206:200});
 }
 export const HEAD=GET;

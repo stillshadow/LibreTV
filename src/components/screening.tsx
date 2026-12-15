@@ -5,36 +5,27 @@ import Link from 'next/link';
 import { useAuth } from './auth';
 import { ThemeToggle } from './theme';
 import { credits, publicVideo, type Film, type Programme } from '@/lib/screening';
+import { bindPlayback } from '@/lib/screening-playback';
+import { requestLogin } from '@/lib/client-api';
 
-function remember(id:string,position:number){
-  try{localStorage.setItem('screening:'+id,String(position))}catch{/* Private mode */}
-}
 function Player({film}:{film:Film}){
   const detail=credits[film.id],video=useRef<HTMLVideoElement>(null);
-  const [failed,setFailed]=useState(false);
+  const [state,setState]=useState<'ready'|'failed'|'recovering'>('ready');
+  const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     const element=video.current;
-    const save=()=>{
-      if(element&&element.readyState>=1&&element.currentTime>0)
-        remember(film.id,element.ended?0:element.currentTime);
-    };
-    window.addEventListener('pagehide',save);
-    return ()=>{save();window.removeEventListener('pagehide',save)};
-  },[film.id]);
+    if(!element)return;
+    return bindPlayback(element,{
+      id:film.id,src:film.src,report:setState,
+      backup:detail?'/screening/'+film.id+'.mp4':undefined
+    });
+  },[film.id,film.src,detail,attempt]);
   return <article className="screening-feature">
     <video ref={video} controls playsInline preload={detail?'metadata':'none'} aria-label={film.title}
-      poster={detail?'/screening/'+film.id+'.jpg':undefined} src={film.src}
-      onError={({currentTarget:v})=>{if(detail&&!v.dataset.fallback){v.dataset.fallback="1";v.src="/screening/"+film.id+".mp4";return}setFailed(true)}} onPlaying={()=>setFailed(false)}
-      onLoadedMetadata={({currentTarget:v})=>{
-        try{
-          const position=Number(localStorage.getItem('screening:'+film.id));
-          if(position>2&&position<v.duration-4)v.currentTime=position;
-        }catch{/* No local storage */}
-      }}
-      onPause={({currentTarget:v})=>{if(v.currentTime>0)remember(film.id,v.ended?0:v.currentTime)}}
-      onEnded={()=>remember(film.id,0)}/>
-    {failed&&<p role="alert" className="mt-3 text-warning">影片加载失败，请检查连接或更换浏览器。
-      <button className="btn-ghost" onClick={()=>{setFailed(false);video.current?.load()}}>重试</button></p>}
+      poster={detail?'/screening/'+film.id+'.jpg':undefined}/>
+    {state==='recovering'&&<p role="status" className="mt-3 text-muted">连接中断，正在恢复播放…</p>}
+    {state==='failed'&&<p role="alert" className="mt-3 text-warning">影片加载失败，请检查连接或更换浏览器。
+      <button className="btn-ghost" onClick={()=>{setState('ready');setAttempt(x=>x+1)}}>重试</button></p>}
     <h1>{film.title}</h1>
     {film.description&&<p className="text-muted leading-relaxed break-words">{film.description}</p>}
     {detail&&<p className="text-muted text-xs leading-relaxed mt-3">
@@ -89,34 +80,43 @@ export function Screening({manage,embedded}:{manage:boolean;embedded:boolean}){
   const [programme,setProgramme]=useState<Programme|null>(null);
   const [selected,setSelected]=useState(''),[notice,setNotice]=useState(''),[saving,setSaving]=useState(false);
   const [attempt,setAttempt]=useState(0);
+  const [reading,setReading]=useState(false);
   const ready=!manage||auth.verified;
-  const login=auth.openLogin;
   useEffect(()=>{
-    setProgramme(null);setNotice('');
-    if(!ready)return;
+    setNotice('');
+    if(!ready){setProgramme(null);setReading(false);return}
+    setReading(true);
     const controller=new AbortController();
-    fetch('/api/screening'+(manage?'?manage=1':''),{cache:'no-store',signal:controller.signal})
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]);
+    fetch('/api/screening'+(manage?'?manage=1':''),{cache:'no-store',signal})
       .then(async response=>{
-        const data=await response.json();
+        const data=await response.json().catch(()=>null);
         if(controller.signal.aborted)return;
-        if(!response.ok){if(response.status===401)login();throw Error(data.error)}
+        if(response.status===401&&manage){requestLogin();return}
+        if(!response.ok||!Array.isArray(data?.films)){
+          setNotice(data?.error||'暂时无法读取片单');return;
+        }
+        if(!manage){
+          try{setSelected(localStorage.getItem('screening:last')||'')}catch{/* Private mode. */}
+        }
         setProgramme(data);
-      }).catch(error=>{if(!controller.signal.aborted)setNotice(error.message||'暂时无法读取片单')});
+      }).catch(()=>{if(!controller.signal.aborted)setNotice('读取片单失败，请检查网络后重试')})
+      .finally(()=>{if(!controller.signal.aborted)setReading(false)});
     return ()=>controller.abort();
-  },[manage,attempt,ready,login]);
+  },[manage,attempt,ready]);
   const save=useCallback(async(films:Film[])=>{
-    if(!programme||saving||!manage||!ready)return false;
+    if(!programme||reading||saving||!manage||!ready)return false;
     setSaving(true);setNotice('');
     try{
-      const response=await fetch('/api/screening',{method:'POST',headers:{'Content-Type':'application/json','X-Screening-Action':'publish'},
+      const response=await fetch('/api/screening',{method:'POST',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json','X-Screening-Action':'publish'},
         body:JSON.stringify({revision:programme.revision,films})});
-      const result=await response.json();
-      if(response.status===401)login();
-      if(!response.ok)throw Error(result.error);
+      if(response.status===401){requestLogin();return false}
+      const result=await response.json().catch(()=>null);
+      if(!response.ok||!Array.isArray(result?.films)){setNotice(result?.error||'请重新读取片单，确认保存结果');return false}
       setProgramme(result);setNotice('片单已更新');return true;
-    }catch(e){setNotice(e instanceof Error?e.message:'保存失败');return false}
+    }catch{setNotice('连接中断，请重新读取片单，确认保存结果');return false}
     finally{setSaving(false)}
-  },[programme,saving,manage,ready,login]);
+  },[programme,reading,saving,manage,ready]);
   const film=programme?.films.find(row=>row.id===selected)??programme?.films[0];
   return <div className="screening">
     <header>
@@ -126,7 +126,7 @@ export function Screening({manage,embedded}:{manage:boolean;embedded:boolean}){
         <nav>
           <Link href={'/?view=library'+(embedded?'&desktop=1':'')} className="btn-ghost">私人影视库</Link>
           {!embedded&&<Link href={manage?'/':'/?view=manage'} className="btn-ghost">{manage?'去观影':'管理'}</Link>}
-          {manage&&auth.verified&&<button className="btn-ghost" onClick={()=>void auth.logout()}>退出</button>}
+          {manage&&auth.verified&&<button className="btn-ghost" disabled={saving} onClick={()=>void auth.logout()}>退出</button>}
           <ThemeToggle/>
         </nav>
       </div>
@@ -137,12 +137,15 @@ export function Screening({manage,embedded}:{manage:boolean;embedded:boolean}){
       <p className="text-muted">使用站点密码管理放映片单。私人文件需另行登录网盘。</p>
       <button className="btn-primary" disabled={!auth.checked} onClick={auth.openLogin}>站点登录</button>
     </main>:!programme?(!notice&&<p role="status" className="text-center p-10 text-muted">正在读取片单…</p>):
-    manage?<Editor programme={programme} save={save} saving={saving}/>:film?
+    manage?<Editor programme={programme} save={save} saving={saving||reading}/>:film?
     <main className="screening-watch">
       <Player key={film.id} film={film}/>
       <aside><h2>放映列表 <small className="text-muted">{programme.films.length}</small></h2>
         {programme.films.map(item=><button key={item.id} className="screening-choice" aria-pressed={item.id===film.id}
-          onClick={()=>{setSelected(item.id);window.scrollTo({top:0})}}>
+          onClick={()=>{
+            try{localStorage.setItem('screening:last',item.id)}catch{/* Private mode. */}
+            setSelected(item.id);window.scrollTo({top:0});
+          }}>
           <span className="screening-still" style={credits[item.id]?{backgroundImage:'url(/screening/'+item.id+'.jpg)'}:undefined}/>
           <span className="min-w-0 break-words">{item.title}<small className="block mt-1 text-muted">{credits[item.id]?.duration||'在线影片'}</small></span>
         </button>)}

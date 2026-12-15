@@ -11,11 +11,12 @@ export function mediaRange(value:string,size:number){
 }
 export function sliceStream(input:ReadableStream<Uint8Array>,start:number,end:number){
   const reader=input.getReader();
-  let cursor=0;
+  let cursor=0,cancelled=false;
   return new ReadableStream<Uint8Array>({
     async pull(controller){
       while(cursor<=end){
         const {done,value}=await reader.read();
+        if(cancelled)return;
         if(done){controller.error(Error('视频数据不完整'));return}
         const offset=cursor;
         cursor+=value.length;
@@ -28,6 +29,6 @@ export function sliceStream(input:ReadableStream<Uint8Array>,start:number,end:nu
         return;
       }
     },
-    cancel(reason){return reader.cancel(reason)}
+    cancel(reason){cancelled=true;return reader.cancel(reason)}
   });
 }

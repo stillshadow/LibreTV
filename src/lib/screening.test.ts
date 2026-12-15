@@ -1,6 +1,7 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {getCloudflareContext} from '@opennextjs/cloudflare';
 import {GET, POST} from '@/app/api/screening/route';
+import {GET as media} from '@/app/api/screening/media/route';
 import {GET as status} from '@/app/api/status/route';
 import {mediaRange,sliceStream} from './screening-range';
 import {initialProgramme,publicVideo,validateProgramme} from './screening';
@@ -84,4 +85,44 @@ it('slices across stream chunks, supports suffixes, and rejects invalid or multi
     controller.close();
   }});
   expect(await new Response(sliceStream(stream,1,4)).text()).toBe('bcde');
+});
+
+it('streams only built-in assets, including open ranges, cached HEAD and missing lengths',async()=>{
+  vi.stubEnv('SCREENING_BYTES','{"gran":6}');
+  const assets=vi.fn(async(request:Request)=>{
+    expect(request.url).toBe(origin+'/screening/gran.mp4');
+    expect(request.headers.has('cookie')).toBe(false);
+    return new Response('abcdef',{headers:{'content-type':'video/mp4'}});
+  });
+  vi.mocked(getCloudflareContext).mockResolvedValue({env:{ASSETS:{fetch:assets}}} as never);
+  const request=(range:string,method='GET',id='gran')=>media(new Request(endpoint+'/media?id='+id,
+    {method,headers:{cookie:'ignored',...(range?{range}:{})}}));
+  expect((await request('','GET','unknown')).status).toBe(404);
+  expect(assets).not.toHaveBeenCalled();
+  for(const [range,status,expected] of [['',200,'abcdef'],['bytes=0-',206,'abcdef'],['bytes=2-3',206,'cd'],['bytes=-2',206,'ef']] as const){
+    const response=await request(range);
+    expect(response.status).toBe(status);
+    expect(response.headers.get('content-length')).toBe(String(expected.length));
+    expect(await response.text()).toBe(expected);
+  }
+  const head=await request('bytes=3-','HEAD');
+  expect(head.status).toBe(206);
+  expect(head.headers.get('content-range')).toBe('bytes 3-5/6');
+  expect(head.body).toBeNull();
+  const invalid=await request('bytes=7-');
+  expect(invalid.status).toBe(416);
+  expect(invalid.headers.get('content-range')).toBe('bytes */6');
+});
+
+it('cancels the asset read when the viewer scrubs again and rejects a truncated stream',async()=>{
+  const cancel=vi.fn();
+  const source=new ReadableStream<Uint8Array>({cancel});
+  const reader=sliceStream(source,5,8).getReader();
+  const pending=reader.read();
+  await Promise.resolve();
+  await reader.cancel('new seek');
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect((await pending).done).toBe(true);
+  const short=new Response('ab');
+  await expect(new Response(sliceStream(short.body!,0,5)).text()).rejects.toThrow('视频数据不完整');
 });
