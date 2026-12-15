@@ -1,10 +1,14 @@
 export type PanFile = { id: string; name: string; path: string; folder: boolean; size: number };
 export type PanShare = { id: string; title: string; url: string; password: string; size: number };
 export type PanAccount = { id: string; name: string; membership: number; paths: string[] };
-export type PanHistory = { id: string; name: string; position: number; duration: number; updated: number };
+export type PanSource = {share:PanShare; videoId:string};
+export type PanHistory = { id: string; name: string; position: number; duration: number; updated: number; source?:PanSource };
 export const validId = (value: unknown): value is string => typeof value === 'string' && /^[1-9]\d{0,20}$/.test(value);
 export const validPath = (value: unknown): value is string => typeof value === 'string' && value.length <= 2048 && value.startsWith('/') && (value === '/' || value.slice(1).split('/').every(x => x && x !== '.' && x !== '..' && !/[\x00-\x1f\\]/.test(x)));
 export const videoName = (name: string) => /\.(mp4|m4v|webm|ogv|mov|mkv|avi|flv|ts|wmv|mpg|mpeg)$/i.test(name);
+// A collection title often has no extension (or ends in a release tag).
+// Only reject explicit non-video filenames before reading the actual tree.
+export const possibleVideo = (name:string)=>!/\.(?:txt|pdf|docx?|pptx?|xlsx?|epub|mobi|azw3|zip|rar|7z|tar|gz|iso|jpg|jpeg|gif|webp|png|psd|srt|ass|vtt|ssa|mp3|m4a|flac|wav|ogg|aac|ape|apk|exe|dmg|torrent|url|lnk|html?|nfo|md)$/i.test(name.trim());
 export function baiduShare(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   try {
@@ -35,8 +39,24 @@ export function fileFrom(value: unknown): PanFile | null {
 export function shareFrom(value: unknown): PanShare | null {
   if (!value || typeof value !== 'object') return null;
   const row = value as Record<string, unknown>, url = baiduShare(row.shareUrl);
-  if (row.platform !== 'baidu' || !url || typeof row.title !== 'string') return null;
-  return {id:String(row.hsid || url), title:row.title.slice(0,512), url, password:typeof row.sharePwd==='string'?row.sharePwd.slice(0,32):'', size:Math.max(0,Number(row.sizeBytes)||0)};
+  if (row.platform !== 'baidu' || !url || typeof row.title !== 'string' || !possibleVideo(row.title)) return null;
+  return checkedShare({title:row.title.trim().slice(0,512),url,password:row.sharePwd||'',size:Math.max(0,Number(row.sizeBytes)||0)});
+}
+export function checkedShare(value:unknown):PanShare|null{
+  if(!value||typeof value!=='object')return null;
+  const row=value as Record<string,unknown>,url=baiduShare(row.url);
+  if(!url||url.length>2048||typeof row.title!=='string'||!row.title.trim()||row.title.length>512||!possibleVideo(row.title)||
+    typeof row.size!=='number'||!Number.isSafeInteger(row.size)||row.size<0)return null;
+  const parsed=new URL(url),password=row.password||parsed.searchParams.get('pwd')||'';
+  if(typeof password!=='string'||!/^([a-z0-9]{4})?$/i.test(password))return null;
+  const id=parsed.pathname.startsWith('/s/')?parsed.pathname.slice(3):'1'+(parsed.searchParams.get('surl')||'');
+  if(!/^[a-zA-Z0-9_-]{2,256}$/.test(id))return null;
+  return {id,title:row.title.trim(),url,password,size:row.size};
+}
+export function previewLink(share:PanShare){
+  const url=new URL(share.url);
+  if(share.password)url.searchParams.set('pwd',share.password);
+  return url.href;
 }
 export function progressFrom(value: unknown): Omit<PanHistory,'updated'> | null {
   if (!value || typeof value !== 'object') return null;
@@ -44,7 +64,13 @@ export function progressFrom(value: unknown): Omit<PanHistory,'updated'> | null 
   if (!validId(v.id) || typeof v.name !== 'string' || !v.name || v.name.length>512 || !videoName(v.name) ||
       typeof v.position !== 'number' || !Number.isFinite(v.position) || v.position<0 || v.position>1e7 ||
       typeof v.duration !== 'number' || !Number.isFinite(v.duration) || v.duration<0 || v.duration>1e7) return null;
-  return {id:v.id,name:v.name,position:v.duration?Math.min(v.position,v.duration):v.position,duration:v.duration};
+  let source: PanSource|undefined;
+  if(v.source!==undefined){
+    const ref=v.source as Partial<PanSource>|null,share=checkedShare(ref?.share);
+    if(!share||!validId(ref?.videoId))return null;
+    source={share,videoId:ref.videoId};
+  }
+  return {id:v.id,name:v.name,position:v.duration?Math.min(v.position,v.duration):v.position,duration:v.duration,...(source?{source}:{})};
 }
 
 export const LIBRARY_NAME='池边影的影视小站';

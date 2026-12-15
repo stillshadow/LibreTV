@@ -89,12 +89,30 @@ try {
   assert.equal((await get('/api/pan/media?account='+a.id+'&id=123',b.cookie)).status,409);
   const progress=(subject,position)=>({account:subject.id,id:'123',name:'private-'+position+'.mp4',position,duration:180});
   const history=async subject=>(await (await get('/api/pan/history?account='+subject.id,subject.cookie)).json()).items;
+  const share={id:'1fixture',url:'https://pan.baidu.com/s/1fixture',password:'dB12',title:'第二季 测试',size:100};
+  const favorites=async subject=>(await (await get('/api/pan/favorites?account='+subject.id,subject.cookie)).json()).items;
+  const favorite=(subject,saved=true)=>post('/api/pan/favorite',{account:subject.id,share,saved},subject.cookie);
+  assert.equal((await favorite(a)).status,200);
+  assert.equal((await favorite(a)).status,200);
+  assert.deepEqual(await favorites(a),[share]);
+  assert.deepEqual(await favorites(b),[]);
+  assert.equal((await post('/api/pan/favorite',{account:a.id,share,saved:false},b.cookie)).status,409);
+  assert.equal((await get('/api/pan/favorites?account='+b.id,a.cookie)).status,409);
+  assert.equal((await post('/api/pan/favorite',{account:a.id,share:{...share,url:'https://other.example/s/id'},saved:true},a.cookie)).status,400);
+  const source={share,videoId:'90071992547409921'};
+  assert.equal((await post('/api/pan/progress',{...progress(a,11),source},a.cookie)).status,200);
   assert.equal((await post('/api/pan/progress',progress(a,12),a.cookie)).status,200);
   assert.equal((await post('/api/pan/progress',progress(b,28),b.cookie)).status,200);
   assert.equal((await post('/api/pan/progress',progress(a,68),b.cookie)).status,409);
   assert.equal((await post('/api/pan/remove-history',progress(b,27),a.cookie)).status,409);
   assert.equal((await get('/api/pan/history?account='+b.id,a.cookie)).status,409);
   assert.equal((await history(a))[0].position,12);assert.equal((await history(b))[0].position,28);
+  assert.deepEqual((await history(a))[0].source,source);
+  assert.equal((await history(b))[0].source,undefined);
+  assert.equal((await favorite(b)).status,200);
+  assert.equal((await favorite(b,false)).status,200);
+  assert.deepEqual(await favorites(b),[]);
+  assert.deepEqual(await favorites(a),[share]);
   assert.equal((await post('/api/pan/logout',{account:b.id},a.cookie)).status,409);
   const status={action:'status'};
   assert.equal((await post('/api/owner',status,a.cookie)).status,403);
@@ -116,6 +134,9 @@ try {
   assert.equal((await history(returning))[0].position,12);
   assert.equal((await post('/api/pan/remove-history',{account:returning.id,id:'123'},returning.cookie)).status,200);
   assert.deepEqual(await history(returning),[]);
+  assert.deepEqual(await favorites(returning),[share]);
+  assert.equal((await favorite(returning,false)).status,200);
+  assert.deepEqual(await favorites(returning),[]);
   const other=identity('9007199254740993',await login(change.password));
   assert.equal((await history(other))[0].position,28);
   const revoke={action:'revoke',revision:(await saved.json()).revision};
@@ -127,5 +148,5 @@ try {
   for(const name of ['ltv_session','yingge_pan','yingge_oauth_state']){
     assert.ok(logout.headers.getSetCookie().some(value=>value.startsWith(name+'=;')&&/Max-Age=0/.test(value)));
   }
-  console.log('Private Worker passed: removed public routes, access gate, two accounts, isolated D1 progress, device signatures, password rotation, conflicts and revocation.');
+  console.log('Private Worker passed: access gate, two accounts, isolated D1 favorites, source links and progress, device signatures, password rotation, conflicts and revocation.');
 } finally {await worker.stop()}

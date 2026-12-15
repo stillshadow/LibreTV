@@ -86,11 +86,11 @@ it('honors OAuth state and binds each returned grant to its own site session',as
 it('refuses mismatched reads, progress, deletion, search and signout before contacting any provider',async()=>{
   const user=pan(await site(),'1'),other=pan(await site(),'2'),mock=vi.fn();
   vi.stubGlobal('fetch',mock);
-  for(const action of ['files','history','media']){
+  for(const action of ['files','history','favorites','media']){
     const response=await GET(request('/api/pan/'+action+'?id=1&account='+other.id,user.cookie),context(action));
     expect(response.status).toBe(409);
   }
-  for(const action of ['progress','remove-history','logout','search','delete-video','create-library','library-search','transfer']){
+  for(const action of ['progress','favorite','remove-history','logout','search','delete-video','create-library','library-search','transfer']){
     const response=await POST(request('/api/pan/'+action,user.cookie,{account:other.id}),context(action));
     expect(response.status).toBe(409);
   }

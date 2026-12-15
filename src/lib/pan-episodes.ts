@@ -11,10 +11,13 @@ function numberOf(value:string){
   }
   return sum+num;
 }
-export function episode(name:string){
-  const text=name.normalize('NFKC').replace(/\.[a-z0-9]{2,4}$/i,'');
-  const season=text.match(/(?:^|[^a-z])s(?:eason)?[ ._-]*(\d{1,3})(?!\d)/i)?.[1]||
+function seasonOf(text:string){
+  return text.match(/(?:^|[^a-z])s(?:eason)?[ ._-]*(\d{1,3})(?!\d)/i)?.[1]||
     text.match(/第\s*([零〇一二两三四五六七八九十百\d]+)\s*季/)?.[1];
+}
+export function episode(name:string,path=''){
+  const text=name.normalize('NFKC').replace(/\.[a-z0-9]{2,4}$/i,'');
+  const season=seasonOf(text)||path.split('/').slice(0,-1).reverse().map(seasonOf).find(Boolean);
   const part=text.match(/(?:^|[^a-z])(?:ep?|episode)[ ._-]*(\d{1,4})(?!\d)/i)?.[1]||
     text.match(/第\s*([零〇一二两三四五六七八九十百\d]+)\s*[集话話期回]/)?.[1]||
     text.match(/(?:^|[\s._\-[【(])(\d{1,3})(?=$|[\s._\-\]】)])/i)?.[1];
@@ -22,18 +25,11 @@ export function episode(name:string){
   const n=numberOf(part),s=season?numberOf(season):0;
   return {season:s,number:n,label:(s?'S'+s+' · ':'')+'第 '+n+' 集'};
 }
-// Only auto-enter unambiguous folders. Multi-season and multi-quality
-// folders need the viewer's choice. Never return a file ID for transfer.
-export function previewFolder(items:PanFile[],depth:number,more:boolean){
-  if(depth<0||depth>=2||more||items.some(file=>!file.folder&&videoName(file.name)))return '';
-  const dirs=items.filter(file=>file.folder&&!/^(?:字幕|花絮|预告|海报|extras?|subs?|subtitles?)$/i.test(file.name));
-  return dirs.length===1?dirs[0].path:'';
-}
 export function episodes(files:PanFile[],descending=false){
-  return files.filter(file=>!file.folder&&videoName(file.name)).map(file=>({file,part:episode(file.name)}))
+  return files.filter(file=>!file.folder&&videoName(file.name)).map(file=>({file,part:episode(file.name,file.path)}))
     .sort((a,b)=>{
       if(!!a.part!==!!b.part)return a.part?-1:1;
       const diff=a.part&&b.part?(a.part.season-b.part.season||a.part.number-b.part.number):0;
-      return (descending?-1:1)*(diff||names.compare(a.file.name,b.file.name));
+      return (descending?-1:1)*(diff||names.compare(a.file.name,b.file.name)||names.compare(a.file.path,b.file.path));
     });
 }

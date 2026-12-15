@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { wrap, unwrap } from './pan-seal';
 import { database, readAccess, sessionScope } from './private-access';
 import { listFiles, verifyTransferDirectory, type PanSession } from './pan-server';
 import { baiduShare, CLI_LIBRARY, validId, validPath, videoName, readableLibraries } from './pan-model';
@@ -23,22 +24,6 @@ async function store(){
   const db=await database();
   await db.prepare(schema).run();
   return db;
-}
-// D1 contains no provider credentials. Seal transient share details per job.
-function key(){
-  if(!process.env.PROXY_SECRET)throw Error();
-  return crypto.createHash('sha256').update('yingge-transfer:'+process.env.PROXY_SECRET).digest();
-}
-function wrap(job:string,body:unknown){
-  const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key(),iv);
-  cipher.setAAD(Buffer.from(job));
-  const data=Buffer.concat([cipher.update(JSON.stringify(body),'utf8'),cipher.final()]);
-  return Buffer.concat([iv,cipher.getAuthTag(),data]).toString('base64url');
-}
-function unwrap<T>(job:string,text:string):T{
-  const data=Buffer.from(text,'base64url'),cipher=crypto.createDecipheriv('aes-256-gcm',key(),data.subarray(0,12));
-  cipher.setAAD(Buffer.from(job));cipher.setAuthTag(data.subarray(12,28));
-  return JSON.parse(Buffer.concat([cipher.update(data.subarray(28)),cipher.final()]).toString());
 }
 function task(body:Body,account:string):Task{
   const url=baiduShare(body.url),password=body.password??'',dir=body.dir??'',page=Number(body.page??1),select=body.select??'';

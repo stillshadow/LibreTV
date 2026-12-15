@@ -2,7 +2,7 @@ import {expect,it} from 'vitest';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {EpisodeList} from '../components/pan-episodes';
-import {episodes,episode,previewFolder} from './pan-episodes';
+import {episodes,episode} from './pan-episodes';
 const file=(name:string)=>({name,path:'/'+name,folder:false,id:name,size:1});
 it('filters non-video items and sorts mixed Chinese, numeric and seasonal episodes without changing the share',()=>{
   const files=['剧 第十二集.mp4','剧 第2话.mkv','01.mp4','剧 S02E01.ts','剧 S01E10.avi','字幕.srt','说明.txt'].map(file);
@@ -11,14 +11,9 @@ it('filters non-video items and sorts mixed Chinese, numeric and seasonal episod
   expect(episodes(files,true).map(row=>row.file.id)).toEqual(rows.map(row=>row.file.id).reverse());
   expect(files[0].name).toContain('十二');
 });
-it('only follows a single video folder and respects pagination and depth limits',()=>{
-  const folder={...file('剧集'),folder:true,path:'/剧集'};
-  expect(previewFolder([folder,{...folder,name:'字幕'}],0,false)).toBe('/剧集');
-  expect(previewFolder([folder,file('part.mp4')],1,false)).toBe('');
-  expect(previewFolder([folder,folder],0,false)).toBe('');
-  expect(previewFolder([folder],2,false)).toBe('');
-  expect(previewFolder([folder],0,true)).toBe('');
-  expect(previewFolder([folder],-1,false)).toBe('');
+it('orders videos using their parent season unless the filename specifies one',()=>{
+  const rows=episodes(['第二季/02.mp4','Season 1/10.mp4','第二季/S03E05.mp4','第二季/01.mp4'].map(path=>({...file(path.split('/')[1]),path:'/'+path})));
+  expect(rows.map(row=>row.part?.label)).toEqual(['S1 · 第 10 集','S2 · 第 1 集','S2 · 第 2 集','S3 · 第 5 集']);
 });
 it('renders only video rows in order with the playing episode highlighted and previous/next controls',()=>{
   const markup=renderToStaticMarkup(createElement(EpisodeList,{files:['E10.mp4','E2.mkv','info.txt'].map(file),current:'E2.mkv',play:()=>{},size:()=>''}));

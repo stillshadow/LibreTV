@@ -1,13 +1,14 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { readAccess, verified } from '@/lib/private-access';
-import { shareFrom, validId, validPath, progressFrom, libraryRoot, inLibrary } from '@/lib/pan-model';
+import { checkedShare, shareFrom, validId, validPath, progressFrom, libraryRoot, inLibrary } from '@/lib/pan-model';
+import { favorites, setFavorite, history, saveHistory, removeHistory } from '@/lib/pan-shelf';
 import { libraryState, searchLibrary, LIBRARY_PROOF, TRANSFER_PROOF, rememberTransfer } from '@/lib/pan-server';
 import { transfer } from '@/lib/pan-transfer';
 import { PanUpstreamError, upstream, safeFailure, haisouCode } from '@/lib/pan-upstream';
 import { filterValidShares, uniqueShares } from '@/lib/pan-validation';
 import type { PanShare } from '@/lib/pan-model';
-import { SESSION, STATE, configured, cookie, cookieOptions, authURL, exchange, seal, session, json, listFiles, streamFile, history, saveHistory, removeHistory, createLibrary, deleteLibraryVideo } from '@/lib/pan-server';
+import { SESSION, STATE, configured, cookie, cookieOptions, authURL, exchange, seal, session, json, listFiles, streamFile, createLibrary, deleteLibraryVideo } from '@/lib/pan-server';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -52,12 +53,13 @@ export async function GET(req:Request,{params}:Context){
       return json(await listFiles(current,dir,page));
     }
     if(action==='history')return json({items:await history(current.account.id)});
+    if(action==='favorites')return json({items:await favorites(current.account.id)});
     if(action==='media'){
       const id=q.get('id');if(!validId(id))return json({error:'无效文件编号'},400);
       return await streamFile(req,current,id,q.get('download')==='1');
     }
     return json({error:'未知接口'},404);
-  }catch(error){return json({error:safeFailure(error,action==='history'?'观看历史读取失败':'网盘读取失败，请检查目录授权和播放权限')},502)}
+  }catch(error){return json({error:safeFailure(error,action==='history'?'观看历史读取失败':action==='favorites'?'收藏读取失败':'网盘读取失败，请检查目录授权和播放权限')},502)}
 }
 export async function POST(req:Request,{params}:Context){
   const unauthorized=await denied(req);if(unauthorized)return unauthorized;
@@ -69,6 +71,12 @@ export async function POST(req:Request,{params}:Context){
   const current=session(req);if(!current)return json({error:'请先登录百度网盘'},401);
   if(body.account!==current.account.id)return json({error:'账号已切换，请刷新页面'},409);
   if(action==='logout'){const res=json({ok:true});res.cookies.delete(SESSION);res.cookies.delete(STATE);res.cookies.delete(LIBRARY_PROOF);res.cookies.delete(TRANSFER_PROOF);return res}
+  if(action==='favorite'){
+    const share=checkedShare(body.share);
+    if(!share||typeof body.saved!=='boolean')return json({error:'收藏信息无效'},400);
+    try{await setFavorite(current.account.id,share,body.saved);return json({ok:true})}
+    catch{return json({error:'收藏同步失败，请重试'},503)}
+  }
   if(action==='transfer'){
     try{
       const response=json(await transfer(current,body));

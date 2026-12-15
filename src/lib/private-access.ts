@@ -6,9 +6,10 @@ type Access = { revision: string; verifier: string | null; changed: number };
 type Statement = {
   bind(...args: (string | number | null)[]): Statement;
   first<T>(): Promise<T | null>;
+  all<T>(): Promise<{results:T[]}>;
   run(): Promise<{ meta: { changes: number } }>;
 };
-type Store = { prepare(query: string): Statement };
+type Store = { prepare(query: string): Statement; batch(statements:Statement[]):Promise<unknown> };
 const initial: Access = { revision: 'initial', verifier: null, changed: 0 };
 const storageRequired = () => process.env.YINGGE_ACCESS_D1 === '1' || !!process.env.YINGGE_OWNER_FINGERPRINT;
 

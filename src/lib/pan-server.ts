@@ -1,10 +1,9 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { SESSION_COOKIE } from './auth';
 import { DEFAULT_LIBRARY, libraryGrants, readableLibraries, type PanFile } from './pan-model';
 import { PanUpstreamError, upstream, baiduCode } from './pan-upstream';
-import { CLI_LIBRARY, baiduMedia, fileFrom, parseBaidu, validId, videoName, libraryRoot, readRoot, inLibrary, libraryChild, type PanAccount, type PanHistory } from './pan-model';
+import { CLI_LIBRARY, baiduMedia, fileFrom, parseBaidu, validId, videoName, libraryRoot, readRoot, inLibrary, libraryChild, type PanAccount } from './pan-model';
 
 export const SESSION = 'yingge_pan';
 export const STATE = 'yingge_oauth_state';
@@ -236,25 +235,4 @@ export async function streamFile(req:Request,current:PanSession,id:string,downlo
     return new Response(response.body,{status:response.status,headers:out});
   }
   throw Error('网盘下载链接重定向过多');
-}
-interface Statement { bind(...values:(string|number)[]):Statement; run():Promise<unknown>; all():Promise<{results:unknown[]}> }
-interface Database { prepare(sql:string):Statement }
-async function database():Promise<Database> {
-  const {env}=await getCloudflareContext({async:true});
-  const db=(env as unknown as {HISTORY_DB?:Database}).HISTORY_DB;
-  if(!db)throw Error('观看历史数据库尚未配置');
-  await db.prepare('CREATE TABLE IF NOT EXISTS yingge_history (account TEXT NOT NULL, file_id TEXT NOT NULL, name TEXT NOT NULL, position REAL NOT NULL, duration REAL NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(account,file_id))').run();
-  return db;
-}
-export async function history(account:string) {
-  const db=await database();
-  const rows=await db.prepare('SELECT file_id AS id,name,position,duration,updated FROM yingge_history WHERE account=? ORDER BY updated DESC LIMIT 200').bind(account).all();
-  return rows.results as PanHistory[];
-}
-export async function saveHistory(account:string,value:Omit<PanHistory,'updated'>) {
-  const db=await database();
-  await db.prepare('INSERT INTO yingge_history(account,file_id,name,position,duration,updated) VALUES(?,?,?,?,?,?) ON CONFLICT(account,file_id) DO UPDATE SET name=excluded.name,position=excluded.position,duration=excluded.duration,updated=excluded.updated').bind(account,value.id,value.name,value.position,value.duration,Date.now()).run();
-}
-export async function removeHistory(account:string,id:string) {
-  const db=await database();await db.prepare('DELETE FROM yingge_history WHERE account=? AND file_id=?').bind(account,id).run();
 }
