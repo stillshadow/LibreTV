@@ -44,12 +44,12 @@ export function uniqueShares(shares:PanShare[]){
   return shares.filter(share=>{const id=identity(share);if(seen.has(id))return false;seen.add(id);return true});
 }
 /** Always verify search results. Stop scheduling additional checks after a balance error. */
-export async function filterValidShares(shares:PanShare[],key:string,validator:Validator=validate,onValid?:(share:PanShare)=>void){
+export async function filterValidShares(shares:PanShare[],key:string,validator:Validator=validate,onValid?:(share:PanShare)=>void,cancelled=()=>false){
   const list=uniqueShares(shares).slice(0,30);
   const statuses:Validity[]=new Array(list.length).fill('unknown');
   let cursor=0,balanceInsufficient=false;
   await Promise.all(Array.from({length:Math.min(6,list.length)},async()=>{
-    while(!balanceInsufficient&&cursor<list.length){const index=cursor++;statuses[index]=await cachedValidate(list[index],key,validator);if(statuses[index]==='valid')onValid?.(list[index]);if(statuses[index]==='balance')balanceInsufficient=true}
+    while(!cancelled()&&!balanceInsufficient&&cursor<list.length){const index=cursor++;statuses[index]=await cachedValidate(list[index],key,validator);if(statuses[index]==='valid')onValid?.(list[index]);if(statuses[index]==='balance')balanceInsufficient=true}
   }));
   return {items:list.filter((_,i)=>statuses[i]==='valid'),validation:{checked:list.length,valid:statuses.filter(v=>v==='valid').length,invalid:statuses.filter(v=>v==='invalid').length,unknown:statuses.filter(v=>v==='unknown'||v==='balance').length},balanceInsufficient};
 }

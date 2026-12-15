@@ -17,7 +17,8 @@ export const json = (body:unknown,status=200) => NextResponse.json(body,{status,
 export function cookie(req:Request,name:string) {
   return (req.headers.get('cookie') || '').split(';').map(s=>s.trim()).find(s=>s.startsWith(name+'='))?.slice(name.length+1);
 }
-export type PanSession = { token:string; expires:number; account:PanAccount; readOnly?:boolean; grantIssue?:'ambiguous'|'unrelated' };
+export type PanSession = { token:string; expires:number; account:PanAccount; readOnly?:boolean; grantIssue?:'ambiguous'|'unrelated';
+  receipt?:{id:string;path:string;size:number} };
 // A late directory check must never overwrite the OAuth cookie after a logout
 // or account switch. Bind the read-only result to this exact encrypted session.
 function proof(req:Request,root=DEFAULT_LIBRARY){
@@ -194,12 +195,14 @@ export async function verifyTransferDirectory(current:PanSession,id:string,pairi
   const file=fileFrom(Array.isArray(meta.list)?meta.list[0]:null);
   if(!file?.folder||file.id!==id||file.path!==CLI_LIBRARY)throw new PanUpstreamError('两端未能核对同一影视库，请确认百度账号和目录。');
 }
-async function libraryVideo(current:PanSession,id:string,download:boolean){
+export async function libraryVideo(current:PanSession,id:string,download:boolean){
   const primary=rootFor(current);
+  if(current.receipt&&(!download||current.receipt.id!==id))throw Error('点播记录不匹配');
   if(!download&&(primary===CLI_LIBRARY||current.readOnly))throw Error('此影视库为只读目录');
   const meta=await baidu('/rest/2.0/xpan/multimedia',{method:'filemetas',fsids:'['+id+']',dlink:download?'1':'0',access_token:current.token});
   const row=Array.isArray(meta.list)?meta.list[0]:null,file=fileFrom(row);
   if(!file||file.id!==id||file.folder||!videoName(file.name)||!inLibrary(download?readRoot(current.account.paths,file.path):primary,file.path))throw Error('该文件不存在或不属于影视库');
+  if(current.receipt&&(file.path!==current.receipt.path||file.size!==current.receipt.size))throw Error('视频已移动或更改');
   return {row,file};
 }
 export async function deleteLibraryVideo(current:PanSession,id:string,expectedPath:string){
@@ -209,6 +212,7 @@ export async function deleteLibraryVideo(current:PanSession,id:string,expectedPa
   if(Number(data.errno)!==0||!Array.isArray(data.info)||!data.info.some(item=>item&&item.path===file.path&&Number(item.errno)===0)||data.info.some(item=>!item||Number(item.errno)!==0))throw Error('未确认网盘删除成功，请刷新影视库核对');
 }
 export async function streamFile(req:Request,current:PanSession,id:string,download:boolean) {
+  if(current.receipt&&download)return json({error:'访客仅可播放'},403);
   const {row,file}=await libraryVideo(current,id,true);
   if(typeof row.dlink!=='string')throw Error('无法读取该视频的下载链接');
   let target=baiduMedia(row.dlink);target.searchParams.set('access_token',current.token);

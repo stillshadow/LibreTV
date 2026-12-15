@@ -1,6 +1,8 @@
+import {configureRank,rankStatus,validRankChange} from '@/lib/pan-rank';
 import crypto from 'node:crypto';
 import { configured, json } from '@/lib/pan-server';
-import { hasPassword, historyCounts, readAccess, rotate } from '@/lib/private-access';
+import { hasPassword, historyCounts, readAccess, rotate, sessionScope } from '@/lib/private-access';
+import { configureHost, hostStatus, retireHost, validHostChange } from '@/lib/pan-host';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,10 +35,16 @@ export async function POST(req: Request) {
   if (!body || body.length > 4096 || !authentic(req,body)) return denied();
   let input;
   try { input = JSON.parse(body); } catch { return json({error:'请求无效'},400); }
-  if (!['status','password','revoke'].includes(input?.action)) return json({error:'未知操作'},400);
+  if (!['status','password','revoke','rank','host'].includes(input?.action)) return json({error:'未知操作'},400);
   try {
     let access = await readAccess();
-    if (input.action !== 'status') {
+    if(input.action==='host'){
+      if(!validHostChange(input)||!hasPassword(access))return json({error:'家庭主机设置无效'},400);
+      if(input.revision!==access.revision||!await configureHost(input,sessionScope(access)))return json({error:'设置已变更，请刷新后再试'},409);
+    }else if(input.action==='rank'){
+      if(!validRankChange(input))return json({error:'智能精排设置无效'},400);
+      if(input.revision!==access.revision||!await configureRank(input))return json({error:'设置已变更，请刷新后再试'},409);
+    }else if (input.action !== 'status') {
       const conflict = () => json({error:'访问设置已变更，请刷新后再试'},409);
       if (input.revision !== access.revision) return conflict();
       const password = input.action === 'password' ? input.password : undefined;
@@ -46,10 +54,12 @@ export async function POST(req: Request) {
       }
       const next = await rotate(access, password);
       if (!next) return conflict();
+      await retireHost(sessionScope(access)).catch(()=>{}); // The new scope already invalidates previous grants.
       access = next;
     }
     return json({version:process.env.APP_VERSION || 'dev',revision:access.revision,changed:access.changed,
       protected:hasPassword(access),pan:configured(),search:!!process.env.HAISOU_API_KEY,
-      counts:await historyCounts().catch(()=>null)});
+      host:await hostStatus(sessionScope(access)).catch(()=>null),
+      ai:await rankStatus().catch(()=>null),counts:await historyCounts().catch(()=>null)});
   } catch { return json({error:'访问设置暂时不可用'},503); }
 }

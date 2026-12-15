@@ -1,5 +1,5 @@
-export type PanFile = { id: string; name: string; path: string; folder: boolean; size: number };
-export type PanShare = { id: string; title: string; url: string; password: string; size: number };
+export type PanFile = { id: string; name: string; path: string; folder: boolean; size: number; choice?:string };
+export type PanShare = { id: string; title: string; url: string; password: string; size: number; permit?:string };
 export type PanAccount = { id: string; name: string; membership: number; paths: string[] };
 export type PanSource = {share:PanShare; videoId:string};
 export type PanHistory = { id: string; name: string; position: number; duration: number; updated: number; source?:PanSource };
@@ -51,7 +51,8 @@ export function checkedShare(value:unknown):PanShare|null{
   if(typeof password!=='string'||!/^([a-z0-9]{4})?$/i.test(password))return null;
   const id=parsed.pathname.startsWith('/s/')?parsed.pathname.slice(3):'1'+(parsed.searchParams.get('surl')||'');
   if(!/^[a-zA-Z0-9_-]{2,256}$/.test(id))return null;
-  return {id,title:row.title.trim(),url,password,size:row.size};
+  const permit=typeof row.permit==='string'&&/^[a-f0-9]{64}$/.test(row.permit)?row.permit:undefined;
+  return {id,title:row.title.trim(),url,password,size:row.size,...(permit?{permit}:{})};
 }
 export function previewLink(share:PanShare){
   const url=new URL(share.url);

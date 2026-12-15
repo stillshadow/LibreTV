@@ -2,17 +2,19 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {announceSessionChange,recheckSession,useAuth} from './auth';
 import {ThemeToggle} from './theme';
+import {PanPlayer} from './pan-player';
 import {EpisodeList} from './pan-episodes';
 import {PanSearch,ResourceRows} from './pan-search';
 import {SharePanel} from './pan-share';
 import {PanFiles} from './pan-files';
 import {useCollection} from './pan-collection';
-import {request,msg,displayTime,size,media,type PanState} from './pan-request';
+import {request,msg,displayTime,size,type PanState} from './pan-request';
 import {createRunner} from '@/lib/pan-browser';
 import {CLI_LIBRARY,type PanAccount,type PanFile,type PanHistory,type PanShare,type PanSource} from '@/lib/pan-model';
 
 const tabs=[['search','找资源'],['favorites','我的影视库'],['history','观看历史']] as const;
 type Tab=typeof tabs[number][0]|'files';
+type View='browse'|'share'|'watch';
 type Playing={id:string;name:string;resume:number;source?:PanSource;siblings?:PanFile[];instance:number};
 
 export function PanHome(){
@@ -23,8 +25,12 @@ export function PanHome(){
     const id=++epoch.current;
     try{
       const current=await request<PanState>('state');
-      if(id===epoch.current)setState(current);
-    }catch(e){if(id===epoch.current){setState(null);setNotice(msg(e))}}
+      if(id===epoch.current){setState(current);if(current.account)setNotice('')}
+    }catch(e){
+      // Authentication errors recheck the site gate in request(). A transient
+      // focus refresh must not destroy an already buffered player.
+      if(id===epoch.current)setNotice(msg(e));
+    }
   },[]);
   useEffect(()=>{
     const params=new URLSearchParams(window.location.search),error=params.get('panError');
@@ -33,12 +39,12 @@ export function PanHome(){
     void refresh();window.addEventListener('focus',refresh);
     return()=>window.removeEventListener('focus',refresh);
   },[refresh]);
-  if(auth.verified&&state?.account)return <Cinema key={state.account.id} account={state.account} state={state} refresh={refresh}/>;
+  if(auth.verified&&state?.account)return <Cinema key={state.account.id} account={state.account} state={state} refresh={refresh} connectionError={notice}/>;
   return <main className="library-gate">
     <section className="library-access card">
       <h1>池边影の影视小站</h1>
       {notice&&<p className="text-warning break-words text-sm" role="alert">{notice}</p>}
-      {!state?notice?<button className="btn-primary" onClick={recheckSession}>重新连接</button>:<p role="status">正在检查网盘登录状态…</p>
+      {!state?notice?<button className="btn-primary" onClick={recheckSession}>重新连接</button>:<p role="status">正在连接小站…</p>
       :state.configured?<><p className="text-muted text-sm">登录自己的百度网盘，搜索想看的影片。收藏和观看进度按账号独立保存。</p>
         <button className="btn-primary w-full" onClick={()=>window.location.assign('/api/pan/login')}>登录百度网盘</button></>
       :<p>网盘授权暂不可用，请联系站点主人。</p>}
@@ -49,17 +55,23 @@ export function PanHome(){
 
 // Remount the entire private view when the account changes. In-flight responses,
 // search state, player sources and the runner queue cannot follow another user.
-export function Cinema({state,account,refresh}:{state:PanState;account:PanAccount;refresh:()=>Promise<void>}){
-  const auth=useAuth(),id=account.id;
+export function Cinema({state,account,refresh,connectionError}:{state:PanState;account:PanAccount;refresh:()=>Promise<void>;connectionError?:string}){
+  const auth=useAuth(),id=account.id,guest=!!state.guest;
   const [tab,setTab]=useState<Tab>('search'),[notice,setNotice]=useState('');
+  const [view,setView]=useState<View>('browse');
   const [share,setShare]=useState<PanShare|null>(null),[playing,setPlaying]=useState<Playing|null>(null);
   const [failed,setFailed]=useState(false),instance=useRef(0);
   const [empty,setEmpty]=useState<Set<string>>(()=>new Set());
-  const hideEmpty=useCallback((key:string)=>setEmpty(rows=>new Set([...rows,key])),[]);
+  const hideEmpty=useCallback((key:string,hidden:boolean)=>setEmpty(rows=>{
+    if(rows.has(key)===hidden)return rows;
+    const next=new Set(rows);if(hidden)next.add(key);else next.delete(key);
+    return next;
+  }),[]);
   const {shelf,history,save,loading,forget,removeRecord,reload,historyError,favoriteError}=useCollection(id);
   const runner=useMemo(()=>createRunner(body=>request('transfer',{account:id,...body})),[id]);
   const player=useRef<HTMLVideoElement>(null),last=useRef(0),menu=useRef<HTMLDetailsElement>(null);
-  const origin=useRef(0),detail=!!share||!!playing;
+  const origin=useRef(0),watch=view==='watch'&&!!playing,detail=view!=='browse';
+  const shownShare=watch?playing?.source?.share:view==='share'?share:null;
   const progress=useCallback(()=>{
     const video=player.current;
     if(!playing||!video||video.readyState<1||video.duration<=0||!Number.isFinite(video.duration)||!Number.isFinite(video.currentTime))return;
@@ -81,15 +93,20 @@ export function Cinema({state,account,refresh}:{state:PanState;account:PanAccoun
     return()=>window.removeEventListener('pagehide',send);
   },[playing,progress,id]);
 
-  function enter(){
-    if(!detail){
-      origin.current=window.scrollY;
-      window.history.pushState({yinggeDetail:true},'');
+  function enter(next:View){
+    if(!detail)origin.current=window.scrollY;
+    // A separate watch URL without file names, passwords or share IDs.
+    // Same-document transitions keep the media element and its buffer alive.
+    if(view!==next){
+      const url=new URL(window.location.href);
+      url.searchParams.set('view',next);
+      window.history[detail?'replaceState':'pushState']({yinggeDetail:next},'',url);
     }
-    setNotice('');window.scrollTo(0,0);
+    setView(next);setNotice('');window.scrollTo(0,0);
   }
   function play(file:Pick<PanFile,'id'|'name'>,source?:PanSource,siblings?:PanFile[]){
-    void persist(true);last.current=0;enter();
+    if(playing?.id===file.id&&!failed){enter('watch');return}
+    void persist(true);last.current=0;enter('watch');
     const record=history.find(item=>item.id===file.id)??(source&&history.find(item=>
       item.source?.share.id===source.share.id&&item.source.videoId===source.videoId));
     const ref=source??record?.source;
@@ -98,20 +115,28 @@ export function Cinema({state,account,refresh}:{state:PanState;account:PanAccoun
     setPlaying({id:file.id,name:file.name,resume:record?.position??0,source:ref,siblings,instance:++instance.current});
   }
   const playLocal=(file:PanFile,files:PanFile[])=>play(file,undefined,files);
-  const open=(value:PanShare)=>{enter();setShare(value)};
-  const close=useCallback(()=>{
-    void persist(true);
-    setNotice('');setPlaying(null);setShare(null);
+  const open=(value:PanShare)=>{enter('share');setShare(value)};
+  const browse=useCallback(()=>{
+    setNotice('');setView('browse');
     window.requestAnimationFrame(()=>window.scrollTo(0,origin.current));
-  },[persist]);
+  },[]);
   useEffect(()=>{
-    if(!detail)return;
-    window.addEventListener('popstate',close);
-    return()=>window.removeEventListener('popstate',close);
-  },[detail,close]);
+    const pop=(event:PopStateEvent)=>{
+      const next=event.state?.yinggeDetail;
+      if(next==='watch'&&playing||next==='share'&&share){setView(next);window.scrollTo(0,0)}
+      else browse();
+    };
+    window.addEventListener('popstate',pop);
+    return()=>window.removeEventListener('popstate',pop);
+  },[playing,share,browse]);
   function back(){
     if(window.history.state?.yinggeDetail)window.history.back();
-    else close();
+    else browse();
+  }
+  function closePlayer(){
+    void persist(true);player.current?.pause();
+    setPlaying(null);setFailed(false);
+    if(watch)back();
   }
   function go(next:Tab){
     if(menu.current)menu.current.open=false;
@@ -134,47 +159,47 @@ export function Cinema({state,account,refresh}:{state:PanState;account:PanAccoun
         <ThemeToggle/>
         <details className="relative" ref={menu} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}}>
           <summary className="cursor-pointer btn-ghost max-w-[35vw]"><span className="truncate">{account.name||'我的网盘'}</span> ▾</summary>
-          <div className="absolute top-full mt-2 right-0 p-2 w-44 card shadow-lg grid gap-2">
-            <button className="btn-ghost" onClick={()=>go('files')}>网盘文件与配对</button>
-            <button className="btn-ghost" onClick={()=>void logout()}>切换网盘</button>
+          <div className="absolute top-full mt-2 right-0 p-2 w-52 card shadow-lg grid gap-2">
+            {guest?<><p className="text-xs text-muted p-2">本次登录的收藏和进度只在这个浏览器里可见。退出后无法找回。</p>
+              <button className="btn-ghost" onClick={()=>window.location.assign('/api/pan/login')}>使用个人网盘</button></>:<>
+              <button className="btn-ghost" onClick={()=>go('files')}>网盘文件与配对</button>
+              <button className="btn-ghost" onClick={()=>void logout()}>退出个人网盘</button>
+            </>}
             <button className="btn-ghost" onClick={()=>void logout(true)}>退出站点</button>
           </div>
         </details>
       </div>
     </header>
-    <main className="max-w-6xl mx-auto px-4 py-5 sm:py-8 space-y-5">
-      {detail?<button className="btn-ghost" onClick={back}>‹ 返回{destination}</button>:
-        <nav className="flex justify-center gap-1 sm:gap-5 border-b border-line" aria-label="影视导航">
-          {tabs.map(([key,label])=><button key={key} aria-pressed={tab===key} className={'px-2 sm:px-5 pb-3 border-b-2 text-sm sm:text-base '+(tab===key?'text-accent font-semibold border-accent':'border-transparent text-muted hover:text-content')}
-            onClick={()=>go(key)}>{label}</button>)}
-        </nav>}
+    <main className={'cinema-main mx-auto px-4 py-5 space-y-5 '+(playing&&!watch?'with-dock ':'')+(watch?'max-w-7xl':'max-w-6xl')}>
+      <nav className="cinema-nav" aria-label="影视导航">
+        {tabs.map(([key,label])=><button key={key} aria-pressed={!detail&&tab===key} onClick={()=>go(key)}>{guest&&key==='favorites'?'我的收藏':label}</button>)}
+        {playing&&<button className="watch-tab" aria-pressed={watch} onClick={()=>enter('watch')}>播放中</button>}
+      </nav>
+      {detail&&<button className="btn-ghost" onClick={back}>‹ 返回{destination}</button>}
+      {connectionError&&<div className="flex gap-2 items-center text-sm text-warning" role="status">
+        <span>{connectionError}</span><button className="btn-ghost" onClick={()=>void refresh()}>重新连接</button>
+      </div>}
       {notice&&<p role="status" className="text-sm rounded-lg bg-chip p-3 text-warning">{notice}</p>}
       {(historyError||favoriteError)&&<div role="status" className="flex items-center gap-2 text-sm text-warning">
         <span>{[historyError,favoriteError].filter(Boolean).join(' · ')}</span><button className="btn-ghost" onClick={()=>void reload()}>重新同步</button>
       </div>}
-      {detail&&<div className={playing?'flex flex-col lg:flex-row gap-4 items-start':'max-w-3xl mx-auto'}>
-        {playing&&<section className="card p-3 space-y-3 w-full min-w-0 lg:flex-1">
-          <div className="flex gap-2 items-center">
-            <h1 className="flex-1 font-medium break-all">{playing.name}</h1>
-            <a className="btn-ghost shrink-0" href={media(id,playing.id,true)}>下载</a>
-          </div>
-          <video key={playing.instance} ref={player} src={media(id,playing.id)} controls autoPlay playsInline className="w-full max-h-[70vh] bg-black rounded-lg"
-            onLoadedMetadata={e=>{const video=e.currentTarget;if(playing.resume>0&&playing.resume<video.duration-3)video.currentTime=playing.resume}}
-            onTimeUpdate={()=>void persist()} onPause={()=>void persist(true)} onEnded={()=>void persist(true)}
-            onError={e=>{setFailed(true);setNotice(e.currentTarget.error?.code===3?'视频解码失败，可以下载后用本地播放器打开。':'无法读取此视频。请检查网盘文件是否仍在，或下载后用本地播放器打开。')}}/>
-          {playing.source&&!failed&&<p className="text-muted text-xs">已保存至你的百度网盘。看完后可在网盘里删除，收藏会保留。</p>}
-        </section>}
-        <div className={'w-full min-w-0 '+(playing?'lg:w-96':'')}>
-          {share?<SharePanel key={share.id} account={id} granted={account.paths.includes(CLI_LIBRARY)}
-            refresh={refresh} runner={runner} share={share} history={history} current={playing?.source?.videoId} failed={failed}
-            shelf={shelf} onEmpty={hideEmpty} play={play}/>:
-            playing?.siblings&&<div className="card p-4">
-              <EpisodeList files={playing.siblings} current={playing.id} size={size} play={file=>playLocal(file,playing.siblings!)}/>
-            </div>}
-        </div>
-      </div>}
+      <div className={watch?'watch-layout':detail?'max-w-3xl mx-auto':'cinema-idle'}>
+        {playing&&<PanPlayer key={playing.instance} guest={guest} account={id} id={playing.id} name={playing.name} resume={playing.resume}
+          player={player} onFailed={setFailed} persist={persist} compact={!watch} expand={()=>enter('watch')} close={closePlayer}/>}
+        {shownShare?<SharePanel key={shownShare.id} guest={guest} account={id} granted={account.paths.includes(CLI_LIBRARY)}
+          refresh={refresh} runner={runner} share={shownShare} history={history} current={watch?playing?.source?.videoId:undefined} failed={watch&&failed}
+          shelf={shelf} onEmpty={hideEmpty} play={play}/>:
+          watch&&playing?.siblings&&<div className="card p-4">
+            <EpisodeList files={playing.siblings} current={playing.id} size={size} play={file=>playLocal(file,playing.siblings!)}/>
+          </div>}
+      </div>
       <div hidden={detail||tab!=='search'}>
-        <PanSearch account={id} configured={state.searchConfigured} local={!!account.paths.length}
+        {!detail&&tab==='search'&&history[0]&&history[0].position>0&&history[0].position<history[0].duration-3&&!playing&&
+          <button className="resume-strip" onClick={()=>play(history[0],history[0].source)}>
+            <span className="shrink-0 text-accent">继续观看</span><span className="truncate">{history[0].name}</span>
+            <span className="ml-auto shrink-0 text-muted">{displayTime(history[0].position)}</span>
+          </button>}
+        <PanSearch account={id} guest={guest} expired={state.expired} configured={state.searchConfigured} local={guest||!!account.paths.length}
           play={playLocal} open={open} shelf={shelf} empty={empty}/>
       </div>
       {!detail&&tab==='favorites'&&<section className="space-y-4">
@@ -185,7 +210,7 @@ export function Cinema({state,account,refresh}:{state:PanState;account:PanAccoun
           <button className="btn-primary" onClick={()=>go('search')}>找资源</button>
         </div>}
       </section>}
-      {tab==='files'&&<div hidden={detail}>
+      {!guest&&tab==='files'&&<div hidden={detail}>
         <PanFiles account={account} state={state} play={playLocal} refresh={refresh} removeRecord={removeRecord}/>
       </div>}
       {!detail&&tab==='history'&&<section className="space-y-3">

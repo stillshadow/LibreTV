@@ -5,6 +5,8 @@ import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import {once} from 'node:events';
+import {checkGuest} from './check-guest.mjs';
+const guestMode=process.argv.includes('--guest');
 
 const portProbe=net.createServer();
 portProbe.listen(0,'127.0.0.1');await once(portProbe,'listening');
@@ -18,9 +20,10 @@ const password=crypto.randomUUID(),secret=crypto.randomUUID();
 const device=crypto.generateKeyPairSync('ed25519');
 const publicBytes=key=>key.publicKey.export({type:'spki',format:'der'});
 const fingerprint=crypto.createHash('sha256').update(publicBytes(device)).digest('hex');
-const worker=await unstable_dev('.open-next/worker.js',{config:'wrangler.jsonc',local:true,persist:false,
+const worker=await unstable_dev(guestMode?'scripts/guest-worker-fixture.mjs':'.open-next/worker.js',{config:'wrangler.jsonc',local:true,persist:false,
   ip:'127.0.0.1',port,logLevel:'error',vars:{
     PASSWORD:password,PROXY_SECRET:secret,BAIDU_APP_KEY:'fixture',BAIDU_APP_SECRET:'fixture',
+    ...(guestMode?{HAISOU_API_KEY:'fixture'}:{}),
     YINGGE_ACCESS_D1:'1',YINGGE_OWNER_ORIGIN:workerOrigin,YINGGE_OWNER_FINGERPRINT:fingerprint,
   },experimental:{forceLocal:true,disableExperimentalWarning:true,disableDevRegistry:true,watch:false,showInteractiveDevSession:false}});
 try {
@@ -44,13 +47,13 @@ try {
       'content-type':'application/json','x-yingge-time':String(time),
       'x-yingge-device':publicBytes(key).toString('base64url'),'x-yingge-signature':signature.toString('base64url'),...headers}});
   };
-  const identity=(uk,site)=>{
+  const identity=(uk,site,paths=['/池边影的影视小站','/不应出现在网页的资料'])=>{
     const key=crypto.createHash('sha256').update('yingge-pan-v1:'+secret).digest();
     const id=crypto.createHmac('sha256',key).update('baidu:'+uk).digest('hex');
     const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv);
     cipher.setAAD(Buffer.from('yingge-site:'+site.slice(site.indexOf('=')+1)));
     const payload=JSON.stringify({expires:Date.now()+300000,token:crypto.randomUUID(),account:{
-      id,name:'同名用户',membership:0,paths:['/池边影的影视小站','/不应出现在网页的资料']}});
+      id,name:'同名用户',membership:0,paths}});
     const data=Buffer.concat([cipher.update(payload,'utf8'),cipher.final()]);
     const pan='yingge_pan='+Buffer.concat([iv,cipher.getAuthTag(),data]).toString('base64url');
     return {id,pan,cookie:site+'; '+pan};
@@ -122,7 +125,21 @@ try {
   assert.equal((await admin(status,{alter:'{"action":"revoke"}'})).status,403);
   const snapshot=await admin(status);assert.equal(snapshot.status,200,'paired workstation');
   const view=await snapshot.json();assert.deepEqual(view.counts,{accounts:2,records:2});
+  if(guestMode)await checkGuest({call,get,post,admin,identity,siteA,siteB,state,view});
   assert.doesNotMatch(JSON.stringify(view),/private-|同名用户|verifier/);
+  assert.equal(view.ai.enabled,false);
+  const setting={action:'rank',revision:view.revision,aiRevision:view.ai.revision,key:'sk-'+crypto.randomBytes(16).toString('hex'),remove:false,limit:2};
+  assert.equal((await post('/api/owner',setting,a.cookie)).status,403);
+  assert.equal((await admin({...setting,key:'bad'})).status,400);
+  const configured=await admin(setting);assert.equal(configured.status,200);
+  const statusAI=await configured.json();assert.equal(statusAI.ai.enabled,true);
+  assert.equal(statusAI.ai.limit,2);assert(!JSON.stringify(statusAI).includes(setting.key));
+  assert.equal((await admin(setting)).status,409);
+  assert.equal((await get('/api/pan/state',a.cookie)).status,200);
+  assert.equal((await post('/api/pan/refine',{account:b.id,ticket:'bad'},a.cookie)).status,409);
+  assert.equal((await post('/api/pan/refine',{account:a.id,ticket:'bad'},a.cookie)).status,502);
+  const removed=await admin({...setting,aiRevision:statusAI.ai.revision,remove:true,key:''});
+  assert.equal(removed.status,200);assert.equal((await removed.json()).ai.enabled,false);
   const change={action:'password',revision:view.revision,password:crypto.randomUUID()};
   assert.equal((await admin({...change,password:'short'})).status,400);
   const saved=await admin(change);assert.equal(saved.status,200,'rotate password');

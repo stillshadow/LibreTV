@@ -157,3 +157,42 @@ it('redacts transport details on failed playback',async()=>{
   expect(response.status).toBe(502);
   expect(await response.text()).not.toMatch(/token|baidu|pcs/);
 });
+
+it('streams only relevant validated candidates and excludes unrelated, tiny and archive hits before checking links',async()=>{
+  const user=pan(await site(),'445566');
+  vi.stubEnv('HAISOU_API_KEY','fixture-search');
+  const rows=Array.from({length:30},(_,i)=>({
+    title:i===0?'星际穿越 1080p':i===1?'星际穿越 4K':i===2?'星际穿越 压缩包':i===3?'星际穿越':'其他资源 '+i,
+    platform:'baidu',sizeBytes:i===3?512:200000000,shareUrl:'https://pan.baidu.com/s/1test'+i,sharePwd:'T123'
+  }));
+  const mock=vi.fn(async(url:string)=>{
+    if(url.includes('/search?'))return Response.json({code:0,result:{items:rows,pagination:{totalPages:4}}});
+    if(url.includes('/validate?'))return Response.json({code:0,result:{valid:true,status:'valid'}});
+    throw Error('unexpected upstream');
+  });
+  vi.stubGlobal('fetch',mock);
+  const response=await POST(request('/api/pan/search',user.cookie,{query:'星际穿越',account:user.id,progressive:true}),context('search'));
+  expect(response.headers.get('content-type')).toContain('application/x-ndjson');
+  const lines=(await response.text()).trim().split('\n').map(line=>JSON.parse(line));
+  expect(lines).toHaveLength(3);expect(lines[0].share.title).toBe('星际穿越 4K');
+  expect(lines[2]).toMatchObject({totalPages:4,filtered:28,validation:{checked:2,valid:2}});
+  expect(mock).toHaveBeenCalledTimes(3);
+  expect(JSON.stringify(lines)).not.toContain('fixture-search');
+});
+it('quality selection checks the account and library before requesting an upstream playlist',async()=>{
+  const user=pan(await site(),'9911');
+  const mock=vi.fn().mockResolvedValueOnce(Response.json({errno:0,list:[{...file,path:'/other/clip.mp4'}]}));
+  vi.stubGlobal('fetch',mock);
+  const get=(account:string,quality:string)=>GET(request('/api/pan/playlist?id='+id+'&quality='+quality+'&account='+account,user.cookie),context('playlist'));
+  expect((await get('another','720')).status).toBe(409);
+  expect((await get(user.id,'10000')).status).toBe(400);
+  expect((await get(user.id,'720')).status).toBe(502);
+  expect(mock).toHaveBeenCalledTimes(1);
+  mock.mockResolvedValueOnce(Response.json({errno:0,list:[file]})).mockResolvedValueOnce(
+    new Response('#EXTM3U\n#EXTINF:3,\nhttps://media.baidupcs.com/one.ts\n#EXT-X-ENDLIST'));
+  const response=await get(user.id,'1080');
+  expect(response.status).toBe(200);
+  const manifest=await response.text();
+  expect(manifest).toContain('/api/pan/segment?account='+user.id);
+  expect(manifest).not.toMatch(/synthetic-baidu-token|pcs\.com/);
+});

@@ -98,11 +98,11 @@ export function AuthProvider({children}:{children:ReactNode}){
         {error&&<button className="btn-primary" onClick={recheckSession}>重新连接</button>}</>
       :!status.passwordRequired?<p>站点尚未开放，请联系站点主人。</p>
       :<form className="space-y-4" onSubmit={event=>{event.preventDefault();void login()}}>
-        <p className="text-muted text-sm">请输入站点密码，再登录自己的百度网盘。</p>
+        <p className="text-muted text-sm">输入站点密码，进入影视小站。</p>
         <input className="input w-full" type="password" aria-label="站点密码" placeholder="站点密码" autoComplete="current-password"
           value={password} disabled={busy} onChange={event=>setPassword(event.target.value)} required/>
         {error&&<p role="alert" className="text-sm text-danger">{error}</p>}
-        <button className="btn-primary w-full" disabled={busy||!password}>{busy?'正在验证…':'进入私人影视库'}</button>
+        <button className="btn-primary w-full" disabled={busy||!password}>{busy?'正在验证…':'进入小站'}</button>
       </form>}
     </section>
   </main>;

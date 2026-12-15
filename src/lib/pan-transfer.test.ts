@@ -142,3 +142,19 @@ it.runIf(!!process.env.YINGGE_FIXTURE_MP4)('reassembles a local MP4 through priv
   }
   expect(clip.equals(received)).toBe(true);
 });
+
+it('accepts only additional pages requested in a read batch or found directly in the parent',async()=>{
+  await pair();mock.mockResolvedValueOnce(listing(directory));
+  const first={...start,op:'browse',batch:[{dir:'/B',page:1}]};
+  const {job}=await transfer(current,first) as {job:string};
+  expect(await runner(token,{op:'claim',browse:true})).toMatchObject({task:{batch:first.batch}});
+  const finish={op:'finish',phase:'choose',job,items:[{...item,folder:true,name:'A',path:'/A'}]};
+  const page={dir:'/A',page:1,items:[{...item,path:'/A/clip.mp4',credential:'private'}]};
+  expect(await runner(token,{...finish,pages:[{...page,dir:'/C'}]})).toBeNull();
+  expect(await runner(token,{...finish,pages:[{...page,dir:'/B'}]})).toBeNull();
+  expect(await runner(token,{...finish,pages:[page]})).toEqual({ok:true});
+  const result=await transfer(current,{op:'poll',job});
+  expect(result).toMatchObject({pages:[{dir:'/A',page:1,items:[{id:item.id}]}]});
+  expect(JSON.stringify(result)).not.toContain('private');
+  await expect(transfer(current,{...first,op:'start'})).rejects.toThrow();
+});

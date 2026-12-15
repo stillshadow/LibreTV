@@ -1,6 +1,6 @@
 {
   "name": "libretv",
-  "version": "2.25.0",
+  "version": "2.26.0",
   "private": true,
   "description": "影阁 · 使用个人百度网盘和独立观看进度的私人影视库",
   "license": "AGPL-3.0-or-later",
@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:private": "node scripts/check-private.mjs",
+    "test:guest": "node scripts/check-private.mjs --guest",
     "brand:icons": "node scripts/generate-branded-icons.mjs"
   },
   "dependencies": {

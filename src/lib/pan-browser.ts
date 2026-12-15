@@ -1,7 +1,8 @@
 import {validId, validPath, videoName, type PanFile, type PanShare} from './pan-model';
 
 type Page={dir:string;page:number};
-type Result={file?:PanFile;job?:string;phase?:string;items?:PanFile[];more?:boolean};
+type ReadPage=Page & {items:PanFile[];more:boolean};
+type Result={pages?:ReadPage[];file?:PanFile;job?:string;phase?:string;items?:PanFile[];more?:boolean};
 type Call=(body:Record<string,unknown>)=>Promise<Result>;
 type Live=()=>boolean;
 const wait=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
@@ -10,6 +11,15 @@ const wait=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
  * switching shares. A tap on an episode takes priority over the next page. */
 export function createRunner(call:Call,delay=wait){
   let tail=Promise.resolve();
+  // This map is scoped to a single mounted account. Never use it for writes.
+  const bypass=new Set<string>();
+  const cache=new Map<string,{items:PanFile[];more:boolean;until:number}>();
+  const key=(s:PanShare,p:Page)=>JSON.stringify([s.url,s.password,p.dir,p.page]);
+  const fresh=(id:string)=>(cache.get(id)?.until??0)>Date.now();
+  function remember(id:string,items:PanFile[],more:boolean){
+    if(cache.size>=120)cache.delete(cache.keys().next().value!);
+    cache.set(id,{items,more,until:Date.now()+180000});
+  }
   function enqueue<T>(work:()=>Promise<T>){
     const value=tail.then(work);
     tail=value.then(()=>{},()=>{});
@@ -20,21 +30,40 @@ export function createRunner(call:Call,delay=wait){
     let result=await call(input);
     const job=result.job;
     for(let i=0;job&&!result.file&&result.phase!=='choose';i++){
-      if(i>=80)throw Error(input.op==='browse'?'读取资源超时，请重试。':'暂未确认保存结果，请稍后检查网盘文件。');
-      await delay(i<8?850:i<18?1800:4500);
+      if(i>=80)throw Error(input.op==='browse'?'读取资源超时，请重试。':input.permit?'主机还在准备这集，请稍后再打开。':'暂未确认保存结果，请稍后检查网盘文件。');
+      await delay(i<3?480:i<8?900:i<18?1800:4500);
       result=await call({op:'poll',job});
     }
     return result;
   }
   return {
-    browse:(share:PanShare,page:Page,live:Live)=>enqueue(async()=>{
-      const result=await run({op:'browse',url:share.url,password:share.password,...page},live);
+    clear(share:PanShare){
+      if(bypass.size>=32)bypass.clear();
+      bypass.add(key(share,{dir:'',page:1}));
+      const prefix=JSON.stringify([share.url,share.password]).slice(0,-1)+',';
+      for(const id of cache.keys())if(id.startsWith(prefix))cache.delete(id);
+    },
+    browse:(share:PanShare,page:Page,live:Live,ahead:Page[]=[])=>enqueue(async()=>{
+      if(!live())throw Error('已取消');
+      const id=key(share,page);
+      if(fresh(id))return cache.get(id)!;
+      const batch=ahead.filter(p=>!fresh(key(share,p))).slice(0,2);
+      const result=await run({op:'browse',url:share.url,password:share.password,...(share.permit?{permit:share.permit}:{}),...page,...(bypass.has(id)?{refresh:true}:{}),...(batch.length?{batch}:{})},live);
       if(result.phase!=='choose'||!Array.isArray(result.items)||result.file)throw Error('未能读取资源中的视频。');
+      if(live()){
+        bypass.delete(id);remember(id,result.items,!!result.more);
+        for(const row of result.pages||[]){
+          if(Array.isArray(row.items)&&row.items.every(f=>f.path.slice(0,f.path.lastIndexOf('/'))===row.dir))
+            remember(key(share,row),row.items,row.more);
+        }
+      }
       return {items:result.items,more:!!result.more};
     }),
-    watch:(share:PanShare,page:Page,select:string,live:Live)=>enqueue(async()=>{
+    watch:(share:PanShare,page:Page,select:string,live:Live,file?:PanFile)=>enqueue(async()=>{
       if(!validId(select))throw Error('请选择一个视频。');
-      const result=await run({op:'start',url:share.url,password:share.password,...page,select},live);
+      if(share.permit&&(!file?.choice||file.id!==select||file.folder))throw Error('请重新打开资源选择视频。');
+      const choice=share.permit?{permit:share.permit,choice:file?.choice,name:file?.name,size:file?.size,confirm:true}:{};
+      const result=await run({op:'start',url:share.url,password:share.password,...page,select,...choice},live);
       if(!result.file||result.file.folder||!videoName(result.file.name))throw Error('未能确认所选视频，请重新查看资源。');
       return result.file;
     })
@@ -56,7 +85,7 @@ export async function scanVideos(list:Listing,share:PanShare,runner:Pick<ShareRu
   live:Live,changed:()=>void,batch=60){
   for(let i=0;live()&&list.pending.length&&i<batch;i++){
     const location=list.pending[0];
-    const {items,more}=await runner.browse(share,location,live);
+    const {items,more}=await runner.browse(share,location,live,list.pending.slice(1,4));
     if(!live())return;
     if(more&&location.page>=500)throw Error('目录超过百度允许的分页范围，部分视频未列出。');
     list.pending.shift();
