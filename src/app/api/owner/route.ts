@@ -1,8 +1,8 @@
-import {configureRank,rankStatus,validRankChange} from '@/lib/pan-rank';
 import crypto from 'node:crypto';
-import { configured, json } from '@/lib/pan-server';
-import { hasPassword, historyCounts, readAccess, rotate, sessionScope } from '@/lib/private-access';
-import { configureHost, hostStatus, retireHost, validHostChange } from '@/lib/pan-host';
+import {json,memberCounts} from '@/lib/screen-member';
+import {hasPassword,readAccess,rotate} from '@/lib/private-access';
+import {catalog,adminSources,saveCatalog,active} from '@/lib/screen-catalog';
+import {auditSource} from '@/lib/screen-audit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,15 +35,18 @@ export async function POST(req: Request) {
   if (!body || body.length > 4096 || !authentic(req,body)) return denied();
   let input;
   try { input = JSON.parse(body); } catch { return json({error:'请求无效'},400); }
-  if (!['status','password','revoke','rank','host'].includes(input?.action)) return json({error:'未知操作'},400);
+  if (!['status','password','revoke','sources','audit'].includes(input?.action)) return json({error:'未知操作'},400);
   try {
     let access = await readAccess();
-    if(input.action==='host'){
-      if(!validHostChange(input)||!hasPassword(access))return json({error:'家庭主机设置无效'},400);
-      if(input.revision!==access.revision||!await configureHost(input,sessionScope(access)))return json({error:'设置已变更，请刷新后再试'},409);
-    }else if(input.action==='rank'){
-      if(!validRankChange(input))return json({error:'智能精排设置无效'},400);
-      if(input.revision!==access.revision||!await configureRank(input))return json({error:'设置已变更，请刷新后再试'},409);
+    if(input.action==='audit'){
+      const source=active(await catalog()).find(r=>r.id===input.id);
+      if(!source||input.revision!==access.revision)return json({error:'请刷新目录'},409);
+      return json(await auditSource(source,typeof input.query==='string'?input.query.trim().slice(0,80):''));
+    }else if(input.action==='sources'){
+      if(input.revision!==access.revision)return json({error:'请刷新目录'},409);
+      try{
+        if(!await saveCatalog(input))return json({error:'目录已变更，请刷新后再试'},409);
+      }catch{return json({error:'请检查来源是否有效、重复或可访问'},400)}
     }else if (input.action !== 'status') {
       const conflict = () => json({error:'访问设置已变更，请刷新后再试'},409);
       if (input.revision !== access.revision) return conflict();
@@ -54,12 +57,10 @@ export async function POST(req: Request) {
       }
       const next = await rotate(access, password);
       if (!next) return conflict();
-      await retireHost(sessionScope(access)).catch(()=>{}); // The new scope already invalidates previous grants.
       access = next;
     }
+    const sources=adminSources(await catalog());
     return json({version:process.env.APP_VERSION || 'dev',revision:access.revision,changed:access.changed,
-      protected:hasPassword(access),pan:configured(),search:!!process.env.HAISOU_API_KEY,
-      host:await hostStatus(sessionScope(access)).catch(()=>null),
-      ai:await rankStatus().catch(()=>null),counts:await historyCounts().catch(()=>null)});
+      protected:hasPassword(access),pan:false,search:sources.active>0,sources,counts:await memberCounts().catch(()=>null)});
   } catch { return json({error:'访问设置暂时不可用'},503); }
 }

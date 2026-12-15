@@ -29,7 +29,9 @@ export function isPrivateIP(ip: string): boolean {
   if (v.startsWith('192.168.')) return true;
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(v)) return true;
   if (v.startsWith('169.254.')) return true; // 链路本地（含云元数据 169.254.169.254）
-  if (v.startsWith('100.64.')) return true; // CGNAT
+  if (/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(v)) return true; // CGNAT
+  if (/^(?:0|22[4-9]|2[3-5]\d)\./.test(v)||/^198\.1[89]\./.test(v))return true;
+  if(v.includes(':')&&/^(?:fe[89ab]|ff)/i.test(v))return true;
   if (v.startsWith('192.0.0.')) return true; // 协议分配块
   return false;
 }

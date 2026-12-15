@@ -3,7 +3,7 @@ import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { GET as status } from '@/app/api/status/route';
 import { POST as auth } from '@/app/api/auth/route';
 import { POST as owner } from '@/app/api/owner/route';
-import { GET, POST } from '@/app/api/pan/[action]/route';
+import { GET, POST } from '@/app/_legacy/api/pan/[action]/route';
 import { SESSION_COOKIE, signSession } from './auth';
 import { accountId, SESSION, STATE, seal, LIBRARY_PROOF, exchange } from './pan-server';
 import { LIBRARY_NAME } from './pan-model';

@@ -245,7 +245,7 @@ function parsePat(payload: Uint8Array): number {
   return -1;
 }
 
-/** PMT：返回 H.264 视频轨的 PID（0x1b）。HEVC(0x24) 不解析——见文件末尾说明 */
+/** PMT：低 13 位为 PID，第 14 位标记 HEVC。 */
 function parsePmt(payload: Uint8Array): number {
   const begin = 1 + payload[0];
   if (begin + 12 > payload.length) return -1;
@@ -259,6 +259,7 @@ function parsePmt(payload: Uint8Array): number {
     const pid = ((payload[p + 1] & 0x1f) << 8) | payload[p + 2];
     const esInfoLength = ((payload[p + 3] & 0x0f) << 8) | payload[p + 4];
     if (streamType === 0x1b) return pid;
+    if (streamType === 0x24) return pid | 0x2000;
     p += 5 + esInfoLength;
   }
   return -1;
@@ -312,8 +313,9 @@ export function parseTsVideoResolution(buf: Uint8Array): MediaResolution | undef
     }
   }
 
-  const es = collectElementaryStream(buf, start, videoPid);
+  const es = collectElementaryStream(buf, start, videoPid<0?-1:videoPid&0x1fff);
   if (es.length === 0) return undefined;
+  if(videoPid>=0x2000)return hevcSize(es);
   const sps = findH264Sps(es);
   if (!sps) return undefined;
   return parseH264Sps(sps);
@@ -322,7 +324,7 @@ export function parseTsVideoResolution(buf: Uint8Array): MediaResolution | undef
 // ——— MP4 / fMP4 ———
 
 /** 承载分辨率的 visual sample entry */
-const VISUAL_BOXES = new Set(['avc1', 'avc3', 'hvc1', 'hev1', 'mp4v', 'encv', 'dvh1', 'dvhe']);
+const VISUAL_BOXES = new Set(['avc1', 'avc3', 'hvc1', 'hev1', 'mp4v', 'encv', 'dvh1', 'dvhe', 'av01', 'vp09']);
 /** 需要继续下钻的容器 box，值为其头部长度（stsd 是 full box，多了 4 字节） */
 const CONTAINER_BOXES: Record<string, number> = {
   moov: 8,
@@ -365,7 +367,8 @@ function isPrintableType(type: string): boolean {
   return true;
 }
 
-function scanBoxes(buf: Uint8Array, from: number, to: number): MediaResolution | undefined {
+function scanBoxes(buf: Uint8Array, from: number, to: number, depth=0): MediaResolution | undefined {
+  if(depth>12)return undefined;
   let p = from;
   while (p + 8 <= to) {
     const type = boxType(buf, p + 4);
@@ -381,14 +384,17 @@ function scanBoxes(buf: Uint8Array, from: number, to: number): MediaResolution |
       header = 16;
     }
     if (size === 0) size = to - p;
-    if (size < header || p + size > to) return undefined;
+    if (size < header) return undefined;
+    // A network sample can end inside a large moov or trak. A complete
+    // child visual entry still carries dimensions before the sample tables.
+    if (p + size > to && !CONTAINER_BOXES[type]) return undefined;
     if (VISUAL_BOXES.has(type)) {
       const found = readVisualSampleEntry(buf, p);
       if (found) return found;
     }
     const childHeader = CONTAINER_BOXES[type];
     if (childHeader !== undefined) {
-      const found = scanBoxes(buf, p + childHeader, p + size);
+      const found = scanBoxes(buf, p + childHeader + header-8, Math.min(to,p + size),depth+1);
       if (found) return found;
     }
     p += size;
@@ -424,9 +430,36 @@ export function decryptAes128CbcPrefix(buf: Uint8Array, key: Uint8Array, iv: Uin
   return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
 }
 
-/**
- * 已知不支持：HEVC/H.265 的 SPS。
- * TS 里能识别到它的 PID，但解析尺寸要正确跳过 profile_tier_level（含 33 位保留位与
- * 子层循环），逻辑繁琐且缺少真实样本可验证，写错会静默给出错误分辨率——
- * 那比「未知」更糟。这类源仍会显示「未知」，播放一次后由播放器实测补上。
- */
+// ITU-T H.265 sequence_parameter_set_rbsp, profile_tier_level and
+// conformance_window. Never assume 4:2:0 when applying the crop offsets.
+function hevcSize(es:Uint8Array):MediaResolution|undefined {
+  const starts=findStartCodes(es);
+  for(const [i,from] of starts.entries()){
+    if((es[from]&0xfe)!==0x42||!(es[from+1]&7))continue;
+    const end=i+1<starts.length?starts[i+1]-3:es.length;
+    try{
+      const bits=new BitReader(unescapeRbsp(es.subarray(from+2,end)));
+      bits.readBits(4);
+      const layers=bits.readBits(3);
+      if(layers===7)continue;
+      bits.readBits(1);
+      bits.readBits(96);
+      const flags=Array.from({length:layers},()=>bits.readBits(2));
+      if(layers)bits.readBits(2*(8-layers));
+      for(const flag of flags){
+        if(flag&2)bits.readBits(88);
+        if(flag&1)bits.readBits(8);
+      }
+      if(bits.readUE()>15)continue;
+      const chroma=bits.readUE();
+      if(chroma<0||chroma>3)continue;
+      if(chroma===3)bits.readBits(1);
+      let width=bits.readUE(),height=bits.readUE();
+      if(bits.readBits(1)){
+        width-=(chroma===1||chroma===2?2:1)*(bits.readUE()+bits.readUE());
+        height-=(chroma===1?2:1)*(bits.readUE()+bits.readUE());
+      }
+      if(width>=64&&height>=64&&width<=16384&&height<=16384)return {width,height};
+    }catch{/* A truncated NAL is not a resolution. */}
+  }
+}

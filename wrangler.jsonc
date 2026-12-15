@@ -16,7 +16,7 @@
     "DEBUG": "false"
   },
   "secrets": {
-    "required": ["PASSWORD", "PROXY_SECRET", "BAIDU_APP_KEY", "BAIDU_APP_SECRET"]
+    "required": ["PASSWORD", "PROXY_SECRET"]
   },
   "assets": {
     "directory": ".open-next/assets",

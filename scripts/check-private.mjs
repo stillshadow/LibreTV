@@ -1,12 +1,9 @@
-// Exercise the packaged Worker with an isolated, in-memory D1 and synthetic
-// OAuth results. No requests to Baidu or the deployed website.
+// Exercise the packaged Worker, isolated D1, two clients and simulated CMS / HLS.
 import {unstable_dev} from 'wrangler';
 import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import {once} from 'node:events';
-import {checkGuest} from './check-guest.mjs';
-const guestMode=process.argv.includes('--guest');
 
 const portProbe=net.createServer();
 portProbe.listen(0,'127.0.0.1');await once(portProbe,'listening');
@@ -20,10 +17,9 @@ const password=crypto.randomUUID(),secret=crypto.randomUUID();
 const device=crypto.generateKeyPairSync('ed25519');
 const publicBytes=key=>key.publicKey.export({type:'spki',format:'der'});
 const fingerprint=crypto.createHash('sha256').update(publicBytes(device)).digest('hex');
-const worker=await unstable_dev(guestMode?'scripts/guest-worker-fixture.mjs':'.open-next/worker.js',{config:'wrangler.jsonc',local:true,persist:false,
+const worker=await unstable_dev('scripts/screen-worker-fixture.mjs',{config:'wrangler.jsonc',local:true,persist:false,
   ip:'127.0.0.1',port,logLevel:'error',vars:{
-    PASSWORD:password,PROXY_SECRET:secret,BAIDU_APP_KEY:'fixture',BAIDU_APP_SECRET:'fixture',
-    ...(guestMode?{HAISOU_API_KEY:'fixture'}:{}),
+    PASSWORD:password,PROXY_SECRET:secret,COOKIE_SECURE:'false',
     YINGGE_ACCESS_D1:'1',YINGGE_OWNER_ORIGIN:workerOrigin,YINGGE_OWNER_FINGERPRINT:fingerprint,
   },experimental:{forceLocal:true,disableExperimentalWarning:true,disableDevRegistry:true,watch:false,showInteractiveDevSession:false}});
 try {
@@ -47,125 +43,109 @@ try {
       'content-type':'application/json','x-yingge-time':String(time),
       'x-yingge-device':publicBytes(key).toString('base64url'),'x-yingge-signature':signature.toString('base64url'),...headers}});
   };
-  const identity=(uk,site,paths=['/池边影的影视小站','/不应出现在网页的资料'])=>{
-    const key=crypto.createHash('sha256').update('yingge-pan-v1:'+secret).digest();
-    const id=crypto.createHmac('sha256',key).update('baidu:'+uk).digest('hex');
-    const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv);
-    cipher.setAAD(Buffer.from('yingge-site:'+site.slice(site.indexOf('=')+1)));
-    const payload=JSON.stringify({expires:Date.now()+300000,token:crypto.randomUUID(),account:{
-      id,name:'同名用户',membership:0,paths}});
-    const data=Buffer.concat([cipher.update(payload,'utf8'),cipher.final()]);
-    const pan='yingge_pan='+Buffer.concat([iv,cipher.getAuthTag(),data]).toString('base64url');
-    return {id,pan,cookie:site+'; '+pan};
-  };
-  const first=await call('/api/status');
-  assert.equal(first.status,200,'read site access');assert.equal((await first.json()).verified,false);
-  for(const path of ['/','/?desktop=1','/?view=manage','/?legacy=1']){
-    const page=await call(path);assert.equal(page.status,200);
-    assert.doesNotMatch(await page.text(),/放映厅|上架影片|screening\/gran/);
+  const read=async r=>{const data=await r.json();assert.equal(r.status,200,'Request '+new URL(r.url).pathname+' '+JSON.stringify(data.error));return data};
+  const check=async (data,opts)=>read(await admin(data,opts));
+  const screen=async(cookie,body)=>read(await post('/api/screen',body,cookie));
+  const view=cookie=>screen(cookie,{action:'view'});
+  const firstCookie=res=>res.headers.getSetCookie().find(row=>row.startsWith('yingge_profile=')).split(';')[0];
+  const status=await read(await get('/api/status',''));
+  assert.equal(status.onlineCinema,true);assert.equal(status.verified,false);
+  assert.equal((await post('/api/screen',{action:'view'})).status,401);
+  assert.equal((await post('/api/media',{})).status,405);
+  for(const path of ['/api/search','/api/runner','/api/pan/state','/api/settings-sync','/api/history','/api/proxy','/watch']){
+    assert.equal((await get(path,'')).status,404,path+' is not routable');
   }
-  for(const path of ['/screening/gran.mp4','/api/screening','/api/screening/media?id=gran','/api/history',
-    '/api/settings-sync','/api/publish','/api/proxy','/api/search','/watch','/live','/_legacy/watch']){
-    assert.equal((await call(path)).status,404,path);
+  const a=await login(password),b=await login(password);
+  assert.notEqual(a,b);
+  assert.equal((await admin({action:'status'},{headers:{cookie:a}})).status,403);
+  assert.equal((await admin({action:'status'},{alter:'{}'})).status,403);
+  assert.equal((await admin({action:'status'},{time:Date.now()-95000})).status,403);
+  assert.equal((await admin({action:'status'},{key:crypto.generateKeyPairSync('ed25519')})).status,403);
+  assert.equal((await post('/api/owner',{action:'sources'},a)).status,403);
+  const owner=await check({action:'status'});
+  const revision=owner.revision;
+  assert.equal(owner.sources.active,1);
+  const sourceInput={action:'sources',revision,catalogRevision:owner.sources.revision,op:'add',kind:'cms',name:'一号',url:'https://example.com/vod?secret=catalog-secret'};
+  const result=await check(sourceInput);
+  assert.equal(result.sources.active,2);
+  assert.equal((await admin(sourceInput)).status,409);
+  assert(!JSON.stringify(result).includes('catalog-secret'));
+  const second=await check({...sourceInput,catalogRevision:result.sources.revision,kind:'subscription',name:'订阅',url:'https://example.com/subscription'});
+  const sub=second.sources.items.find(v=>v.kind==='subscription');
+  assert.equal(second.sources.active,3);
+  const after=await check({action:'sources',revision,catalogRevision:second.sources.revision,op:'enable',id:sub.id,enabled:false});
+  assert.equal(after.sources.active,2);
+  const av=await view(a),bv=await view(b);
+  assert.notEqual(av.member.id,bv.member.id);assert.deepEqual(av.sources,bv.sources);
+  assert(!JSON.stringify(av.sources).includes('example.com'));
+  const viewer=av.member.id,source=av.sources.find(r=>r.kind==='cms').id;
+  const filmRequest={action:'films',viewer,source,query:'家庭样片'};
+  const {films}=await screen(a,filmRequest);
+  assert(!JSON.stringify(films).includes('example.com'));
+  const film=films[0];
+  assert.equal(film.lines.length,2);
+  assert.equal(film.lines[0].episodes.length,2);
+  assert.equal(film.lines[0].episodes[0].key,film.lines[1].episodes[0].key);
+  assert.equal((await post('/api/screen',{...filmRequest,source:'ignored'},a)).status,404);
+  const ticket=film.lines[0].episodes[0].ticket;
+  const sample=await screen(a,{action:'measure',viewer,ticket});
+  assert.equal(sample.measured,true);assert.equal(sample.width,3840);assert.equal(sample.height,1714);
+  const target='/api/media?t='+ticket;
+  assert.equal((await get(target,'')).status,401);
+  assert.equal((await get(target,b)).status,403);
+  assert.equal((await get('/api/media?t=https://example.com',a)).status,403);
+  const master=await (await get(target,a)).text();
+  assert(!master.includes('example.com'));assert.match(master,/3840x1714/);
+  const child=master.split('\n').find(l=>l.startsWith('/api/media?'));
+  const playlist=await (await get(child,a)).text();
+  assert.match(playlist,/URI="\/api\/media\?t=/);
+  const part=playlist.split('\n').find(l=>l.startsWith('/api/media?'));
+  const range=await call(part,{headers:{cookie:a,range:'bytes=1-3'}});
+  assert.equal(range.status,206);assert.equal(range.headers.get('content-range'),'bytes 1-3/15');
+  assert.deepEqual([...new Uint8Array(await range.arrayBuffer())],[69,223,163]);
+  assert.equal((await call(part,{headers:{cookie:a,range:'bytes=0-1,3-4'}})).status,416);
+  assert.equal((await get(film.poster,a)).headers.get('content-type'),'image/png');
+  const stats=await check({action:'audit',id:source,revision,query:'家庭样片'});
+  assert.equal(stats.uhd,1);assert(!JSON.stringify(stats).includes('家庭样片'));
+  const {key,title,type,year,id}=film;
+  const video={key,title,type,year,id,source,episode:'ep1',line:film.lines[0].key,label:'第01集',time:88,duration:4500};
+  const update={action:'write',viewer,key:'play:'+key,value:video,rev:0};
+  assert.equal((await screen(a,update)).entry.rev,1);
+  assert.equal((await post('/api/screen',update,b)).status,409);
+  assert.equal((await view(b)).entries.length,0);
+  const profile=await post('/api/screen',{action:'member',viewer,op:'create',name:'甲',adopt:true},a);
+  const memberA=a+'; '+firstCookie(profile),{code}=await read(profile);
+  const mine=await view(memberA);
+  assert.equal(mine.entries[0].value.time,88);assert.equal((await view(a)).entries.length,0);
+  assert.equal((await post('/api/screen',{...update,rev:1},memberA)).status,409);
+  assert.equal((await post('/api/screen',{action:'member',op:'join',code:'0'.repeat(24),viewer:bv.member.id},b)).status,403);
+  const loginB=await post('/api/screen',{action:'member',op:'join',code,viewer:bv.member.id},b);
+  const memberB=b+'; '+firstCookie(loginB);
+  assert.equal((await view(memberB)).member.id,mine.member.id);
+  assert.equal((await view(b+'; '+firstCookie(profile))).member.id,bv.member.id);
+  const changed={...update,viewer:mine.member.id,value:{...video,time:165},rev:1};
+  assert.equal((await screen(memberB,changed)).entry.rev,2);
+  assert.equal((await post('/api/screen',changed,memberA)).status,409);
+  for(const [key,value] of [['fav:'+film.key,video],['query:测试','测试'],['settings',{preference:'quality',intro:3,outro:10,next:true}]]){
+    await screen(memberA,{...changed,key,value,rev:0});
   }
-  assert.equal((await call('/api/pan/state')).status,401);
-  assert.equal((await post('/api/auth',{password:'incorrect'})).status,401);
-  const siteA=await login(password),siteB=await login(password);
-  assert.notEqual(siteA,siteB);
-  const a=identity('9007199254740992',siteA),b=identity('9007199254740993',siteB);
-  assert.equal((await post('/api/pan/transfer',{op:'status',account:a.id},b.cookie)).status,409);
-  const coldRunner=await call('/api/runner',{method:'POST',body:JSON.stringify({op:'claim'}),
-    headers:{authorization:'Bearer '+'a'.repeat(64),'content-type':'application/json'}});
-  assert.equal(coldRunner.status,403,'unpaired before anyone has opened search');
-  const deviceState=await post('/api/pan/transfer',{op:'status',account:a.id},a.cookie);
-  assert.equal(deviceState.status,200);
-  assert.equal((await deviceState.json()).paired,false);
-  assert.equal((await post('/api/runner',{op:'claim'},a.cookie)).status,403);
-  const unknown=await call('/api/runner',{method:'POST',body:JSON.stringify({op:'claim'}),
-    headers:{authorization:'Bearer '+'a'.repeat(64),'content-type':'application/json'}});
-  assert.equal(unknown.status,403);
-  const state=async cookie=>(await get('/api/pan/state',cookie)).json();
-  assert.equal((await state(siteA)).account,null);
-  assert.equal((await state(siteB+'; '+a.pan)).account,null);
-  assert.deepEqual((await state(a.cookie)).account.paths,['/池边影的影视小站']);
-  assert.equal((await post('/api/pan/search',{query:'test'},siteA)).status,401);
-  assert.equal((await get('/api/pan/media?account='+a.id+'&id=123',b.cookie)).status,409);
-  const progress=(subject,position)=>({account:subject.id,id:'123',name:'private-'+position+'.mp4',position,duration:180});
-  const history=async subject=>(await (await get('/api/pan/history?account='+subject.id,subject.cookie)).json()).items;
-  const share={id:'1fixture',url:'https://pan.baidu.com/s/1fixture',password:'dB12',title:'第二季 测试',size:100};
-  const favorites=async subject=>(await (await get('/api/pan/favorites?account='+subject.id,subject.cookie)).json()).items;
-  const favorite=(subject,saved=true)=>post('/api/pan/favorite',{account:subject.id,share,saved},subject.cookie);
-  assert.equal((await favorite(a)).status,200);
-  assert.equal((await favorite(a)).status,200);
-  assert.deepEqual(await favorites(a),[share]);
-  assert.deepEqual(await favorites(b),[]);
-  assert.equal((await post('/api/pan/favorite',{account:a.id,share,saved:false},b.cookie)).status,409);
-  assert.equal((await get('/api/pan/favorites?account='+b.id,a.cookie)).status,409);
-  assert.equal((await post('/api/pan/favorite',{account:a.id,share:{...share,url:'https://other.example/s/id'},saved:true},a.cookie)).status,400);
-  const source={share,videoId:'90071992547409921'};
-  assert.equal((await post('/api/pan/progress',{...progress(a,11),source},a.cookie)).status,200);
-  assert.equal((await post('/api/pan/progress',progress(a,12),a.cookie)).status,200);
-  assert.equal((await post('/api/pan/progress',progress(b,28),b.cookie)).status,200);
-  assert.equal((await post('/api/pan/progress',progress(a,68),b.cookie)).status,409);
-  assert.equal((await post('/api/pan/remove-history',progress(b,27),a.cookie)).status,409);
-  assert.equal((await get('/api/pan/history?account='+b.id,a.cookie)).status,409);
-  assert.equal((await history(a))[0].position,12);assert.equal((await history(b))[0].position,28);
-  assert.deepEqual((await history(a))[0].source,source);
-  assert.equal((await history(b))[0].source,undefined);
-  assert.equal((await favorite(b)).status,200);
-  assert.equal((await favorite(b,false)).status,200);
-  assert.deepEqual(await favorites(b),[]);
-  assert.deepEqual(await favorites(a),[share]);
-  assert.equal((await post('/api/pan/logout',{account:b.id},a.cookie)).status,409);
-  const status={action:'status'};
-  assert.equal((await post('/api/owner',status,a.cookie)).status,403);
-  assert.equal((await admin(status,{key:crypto.generateKeyPairSync('ed25519')})).status,403);
-  assert.equal((await admin(status,{time:Date.now()-120000})).status,403);
-  assert.equal((await admin(status,{headers:{origin}})).status,403);
-  assert.equal((await admin(status,{alter:'{"action":"revoke"}'})).status,403);
-  const snapshot=await admin(status);assert.equal(snapshot.status,200,'paired workstation');
-  const view=await snapshot.json();assert.deepEqual(view.counts,{accounts:2,records:2});
-  assert.doesNotMatch(JSON.stringify(view),/private-|同名用户|verifier/);
-  assert.equal(view.ai.enabled,false);
-  const setting={action:'rank',revision:view.revision,aiRevision:view.ai.revision,key:'sk-'+crypto.randomBytes(16).toString('hex'),
-    remove:false,limit:guestMode?6:2,automatic:true,organize:true};
-  assert.equal((await post('/api/owner',setting,a.cookie)).status,403);
-  assert.equal((await admin({...setting,key:'bad'})).status,400);
-  const configured=await admin(setting);assert.equal(configured.status,200);
-  const statusAI=await configured.json();assert.equal(statusAI.ai.enabled,true);
-  assert.equal(statusAI.ai.limit,setting.limit);assert(!JSON.stringify(statusAI).includes(setting.key));
-  assert(statusAI.ai.automatic&&statusAI.ai.organize);
-  if(guestMode)await checkGuest({call,get,post,admin,identity,siteA,siteB,state,view:statusAI});
-  assert.equal((await admin(setting)).status,409);
-  assert.equal((await get('/api/pan/state',a.cookie)).status,200);
-  assert.equal((await post('/api/pan/refine',{account:b.id,ticket:'bad'},a.cookie)).status,409);
-  assert.equal((await post('/api/pan/refine',{account:a.id,ticket:'bad'},a.cookie)).status,502);
-  const removed=await admin({...setting,aiRevision:statusAI.ai.revision,remove:true,key:''});
-  assert.equal(removed.status,200);assert.equal((await removed.json()).ai.enabled,false);
-  const change={action:'password',revision:view.revision,password:crypto.randomUUID()};
-  assert.equal((await admin({...change,password:'short'})).status,400);
-  const saved=await admin(change);assert.equal(saved.status,200,'rotate password');
-  assert.equal((await admin(change)).status,409,'stale revision');
+  const synced=await view(memberB);
+  assert.equal(synced.entries.length,4);assert.equal(synced.entries.find(r=>r.key===update.key).value.time,165);
+  assert(!JSON.stringify(synced).includes(code));
+  const third=await post('/api/screen',{action:'member',viewer:mine.member.id,op:'create',name:'乙',adopt:true},memberB);
+  const other=b+'; '+firstCookie(third);
+  assert.equal((await view(other)).entries.length,0);
+  const newPassword=crypto.randomUUID();
+  const locked=await check({action:'password',revision,password:newPassword});
+  assert.equal((await get(target,a)).status,401);
+  assert.equal((await post('/api/screen',{action:'view'},memberB)).status,401);
   assert.equal((await post('/api/auth',{password})).status,401);
-  assert.equal((await get('/api/pan/state',a.cookie)).status,401);
-  assert.equal((await get('/api/pan/history?account='+b.id,b.cookie)).status,401);
-  const returning=identity('9007199254740992',await login(change.password));
-  assert.equal((await history(returning))[0].position,12);
-  assert.equal((await post('/api/pan/remove-history',{account:returning.id,id:'123'},returning.cookie)).status,200);
-  assert.deepEqual(await history(returning),[]);
-  assert.deepEqual(await favorites(returning),[share]);
-  assert.equal((await favorite(returning,false)).status,200);
-  assert.deepEqual(await favorites(returning),[]);
-  const other=identity('9007199254740993',await login(change.password));
-  assert.equal((await history(other))[0].position,28);
-  const revoke={action:'revoke',revision:(await saved.json()).revision};
-  assert.equal((await admin(revoke)).status,200);
-  assert.equal((await get('/api/pan/state',other.cookie)).status,401);
-  const verified=await login(change.password);
-  const logout=await call('/api/auth',{method:'DELETE',headers:{cookie:verified,origin}});
-  assert.equal(logout.status,200);
-  for(const name of ['ltv_session','yingge_pan','yingge_oauth_state']){
-    assert.ok(logout.headers.getSetCookie().some(value=>value.startsWith(name+'=;')&&/Max-Age=0/.test(value)));
-  }
-  console.log('Private Worker passed: access gate, two accounts, isolated D1 favorites, source links and progress, device signatures, password rotation, conflicts and revocation.');
-} finally {await worker.stop()}
+  const fresh=await login(newPassword);
+  const switched=await post('/api/screen',{action:'member',op:'join',code,viewer:(await view(fresh)).member.id},fresh);
+  assert.equal((await view(fresh+'; '+firstCookie(switched))).entries.length,4);
+  await check({action:'revoke',revision:locked.revision});
+  assert.equal((await post('/api/screen',{action:'view'},fresh)).status,401);
+  console.log('PASS private site, source administration, HLS and Range playback, measured 4K, guest isolation, member sync, revision conflicts, logout and password rotation');
+} finally {
+  await worker.stop();
+}

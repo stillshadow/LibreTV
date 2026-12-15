@@ -267,7 +267,19 @@ describe('parseTsVideoResolution', () => {
     expect(parseTsVideoResolution(padded)).toEqual({ width: 1280, height: 720 });
   });
 
-  it('HEVC 轨（stream_type 0x24）不支持，返回 undefined 而不是错误值', () => {
+  it('从 HEVC 参数集读取宽银幕尺寸，处理子层及色度裁切',()=>{
+    const bits=new BitWriter();
+    bits.writeBits(3,8); // one sublayer and temporal nesting
+    for(let i=0;i<12;i++)bits.writeBits(0xff,8);
+    bits.writeBits(3,2);bits.writeBits(0,14);
+    for(let i=0;i<12;i++)bits.writeBits(0xff,8);
+    bits.writeUE(0);bits.writeUE(1);bits.writeUE(3840);bits.writeUE(1728);
+    bits.writeBits(1,1);[0,0,0,7].forEach(n=>bits.writeUE(n));
+    const es=concat([new Uint8Array([0,0,1,0x42,1]),bits.toBytes()]);
+    const ts=concat([buildTsPacket(0,buildPat(0x1000),true),buildTsPacket(0x1000,buildPmt(0x100,0x24),true),...packetize(0x100,buildPes(es))]);
+    expect(parseTsVideoResolution(ts)).toEqual({width:3840,height:1714});
+  });
+  it('HEVC 轨缺失 SPS 时返回 undefined', () => {
     const es = concat([new Uint8Array([0x00, 0x00, 0x00, 0x01]), new Uint8Array([0x26, 0x01, 0x02])]);
     const ts = concat([
       buildTsPacket(0x0000, buildPat(0x1000), true),

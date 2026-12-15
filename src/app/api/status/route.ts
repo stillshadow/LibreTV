@@ -1,4 +1,4 @@
-import { json } from '@/lib/pan-server';
+import { json } from '@/lib/screen-member';
 import { hasPassword, readAccess, verified } from '@/lib/private-access';
 
 export const runtime = 'nodejs';
@@ -10,6 +10,7 @@ export async function GET(req: Request) {
     return json({
       version: process.env.APP_VERSION || 'dev',
       privateLibrary: true,
+      onlineCinema: true,
       passwordRequired: hasPassword(access),
       verified: verified(req, access),
     });

@@ -7,7 +7,7 @@ export const metadata: Metadata = {
     default: '池边影の影视小站',
     template: '%s - 池边影の影视小站',
   },
-  description: '使用自己的百度网盘观看影片，按账号保存进度。',
+  description: '聚合在线片源，选择清晰线路，按成员同步收藏和观看进度。',
   robots: { index: false, follow: false, noarchive: true },
   manifest: '/manifest.webmanifest',
   // 图标沿用 stillshadow.com 标识，并加入 TV 字样；同一张 SVG 导出多尺寸 + favicon.ico 兜底。

@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: '池边影の影视小站',
     short_name: '池边影の影视小站',
-    description: '我的百度网盘影视库与观看记录',
+    description: '高清在线观影与个人收藏',
     start_url: '/',
     display: 'standalone',
     background_color: '#111111',
