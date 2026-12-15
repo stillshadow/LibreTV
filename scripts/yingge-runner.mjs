@@ -24,9 +24,13 @@ async function call(...args){
   return data;
 }
 export async function folderId(run=call){
-  const listing=await run('ls',root+'/','--limit','1');
-  const row=listing[0];
-  check(Array.isArray(listing)&&listing.length===1&&row.path===root&&Number(row.isdir)===1);
+  // ls on a populated directory returns its children. Match the exact
+  // directory in its parent, never a child or a same-named sibling.
+  const listing=await run('ls',root.slice(0,root.lastIndexOf('/')+1),'--limit','1000');
+  check(Array.isArray(listing));
+  const matches=listing.filter(item=>item?.path===root);
+  const row=matches[0];
+  check(matches.length===1&&Number(row.isdir)===1);
   const value=row.fs_id??row.fsid;
   check(id(value)&&(!row.fsid||row.fsid===value));
   return value;

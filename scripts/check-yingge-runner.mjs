@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {execute} from './yingge-runner.mjs';
+import {execute,folderId} from './yingge-runner.mjs';
 const root='/apps/bdpan/池边影的影视小站';
 const folder='9007199254740997',video={fs_id:'9007199254740999',path:'/clip.mp4',name:'clip.mp4',is_dir:false,size:3};
 const task={url:'https://pan.baidu.com/s/fixture',password:'abcd',dir:'',page:1,select:'',dest:root+'/影阁-'+'1'.repeat(20)};
@@ -15,6 +15,17 @@ function cli(items){
   };
   return {calls,run};
 }
+test('pairing checks the parent entry for a populated library and rejects ambiguous identities',async()=>{
+  const directory={fs_id:folder,fsid:folder,path:root,isdir:1};
+  const child={...directory,path:root+'/movie',fs_id:'45'};
+  assert.equal(await folderId(async(...args)=>{
+    assert.deepEqual(args,['ls','/apps/bdpan/','--limit','1000']);
+    return [child,directory];
+  }),folder);
+  for(const rows of [[child],[directory,directory],[{...directory,fsid:'12'}],[{...directory,isdir:0}]]){
+    await assert.rejects(folderId(async()=>rows));
+  }
+});
 test('browsing a single video never submits a transfer',async()=>{
   const {calls,run}=cli([video]);
   const result=await execute({task:{...task,browse:true},folder},run);
