@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { announceSessionChange, recheckSession, useAuth } from './auth';
+import { EpisodeList } from './pan-episodes';
 import { PanSearch } from './pan-search';
 import { ThemeToggle } from './theme';
 import { CLI_LIBRARY, inLibrary } from '@/lib/pan-model';
@@ -42,6 +43,8 @@ export function PanHome(){
   const [state,setState]=useState<{configured:boolean;searchConfigured:boolean;account:PanAccount|null;libraryRoot:string|null;canCreate:boolean;libraryError?:string;readOnly?:boolean}|null>(null);
   const [tab,setTab]=useState<'search'|'files'|'history'>('files');
   const [input,setInput]=useState(''),[keyword,setKeyword]=useState(''),[searchIn,setSearchIn]=useState('title');
+  const [episodeSlot,setEpisodeSlot]=useState<HTMLDivElement|null>(null);
+  const [searchId,setSearchId]=useState(0);
   const [shares,setShares]=useState<PanShare[]>([]),[page,setPage]=useState(1),[pages,setPages]=useState(1);
   const [validation,setValidation]=useState<{checked:number;valid:number;invalid:number;unknown:number}|null>(null);
   const [dir,setDir]=useState(''),[filePage,setFilePage]=useState(1),[files,setFiles]=useState<PanFile[]>([]),[more,setMore]=useState(false),[fileReload,setFileReload]=useState(0);
@@ -104,7 +107,7 @@ export function PanHome(){
   async function search(query:string,nextPage:number){
     const term=query.trim();if(!term||!account)return;
     const generation=++requestId.current;
-    setSearching(true);setNotice('');setSearchFailed(false);setShares([]);setValidation(null);setKeyword(term);setTab('search');
+    setSearchId(generation);setSearching(true);setNotice('');setSearchFailed(false);setShares([]);setValidation(null);setKeyword(term);setTab('search');
     if(!state?.searchConfigured){setSearching(false);setSearchFailed(true);return}
     try{const result=await request<{items:PanShare[];totalPages:number;validation?:{checked:number;valid:number;invalid:number;unknown:number};balanceInsufficient?:boolean}>('search',{account:account.id,query:term,page:nextPage,searchIn,progressive:true},undefined,share=>{
       if(generation===requestId.current)setShares(rows=>[...rows,share]);
@@ -203,18 +206,25 @@ export function PanHome(){
       </section>}
       {notice&&<p role="status" className="text-sm rounded-lg bg-chip p-3 text-warning">{notice}</p>}
       {historyError&&<p role="status" className="text-sm text-warning">观看记录未同步：{historyError}</p>}
-      {playing&&logged&&playing.account===account?.id&&<section className="card p-3 space-y-3">
+      {playing&&logged&&playing.account===account?.id&&<div className="flex flex-col lg:flex-row gap-4 items-start">
+        <section className="card p-3 space-y-3 w-full min-w-0 lg:flex-1">
         <div className="flex gap-2 flex-wrap items-center"><h2 className="flex-1 font-medium break-all">{playing.name}</h2><a className="btn-ghost" href={media(playing.id,true)}>下载本地</a><button className="btn-ghost" onClick={()=>{const saved=persist(true);setPlaying(null);void Promise.resolve(saved).then(reloadHistory)}}>关闭</button></div>
         <video key={playing.id+'-'+playing.account} ref={player} src={media(playing.id)} controls autoPlay playsInline className="w-full max-h-[65vh] bg-black rounded-lg"
           onLoadedMetadata={e=>{const video=e.currentTarget;if(playing.resume>0&&playing.resume<video.duration-3)video.currentTime=playing.resume}}
           onTimeUpdate={()=>persist()} onPause={()=>persist(true)} onEnded={()=>persist(true)}
           onError={e=>setNotice(e.currentTarget.error?.code===3?'视频解码失败，请下载后用本地播放器打开。':'未能读取视频流或当前设备不支持此格式。可尝试下载原文件。')}/>
-      </section>}
+        </section>
+        <div ref={setEpisodeSlot} className="w-full lg:w-80 min-w-0 empty:hidden">
+          {tab==='files'&&files.some(f=>f.id===playing.id)&&<section className="card p-4">
+            <EpisodeList files={files} current={playing.id} play={file=>play(file)} size={size}/>
+          </section>}
+        </div>
+      </div>}
       {busy&&<p className="text-muted text-sm">正在读取…</p>}
       {tab==='search'&&<section className="space-y-3">
         <p className="text-muted text-sm">{keyword?'“'+keyword+'” 的搜索结果':state?.searchConfigured?'搜索影视库和百度分享。请仅使用有权观看的资源。':'搜索我的影视库'}</p>
         {validation&&validation.unknown>0&&!notice&&<p className="text-sm text-muted">部分链接暂时无法确认有效性，已隐藏。</p>}
-        <PanSearch key={account.id} account={account.id} roots={roots} keyword={keyword} shares={shares}
+        <PanSearch key={account.id} searchId={searchId} slot={episodeSlot} playingId={playing?.id} account={account.id} roots={roots} keyword={keyword} shares={shares}
           request={request} refreshState={refresh} size={size} play={play} open={path=>{openFolder(path);goFiles()}}/>
         {keyword&&!busy&&!searchFailed&&!shares.length&&<p className="text-muted">{validation?'本页没有确认有效的分享，可尝试下一页。':'没有找到可显示的百度网盘分享。'}</p>}
         {keyword&&!searchFailed&&<div className="flex gap-3 items-center justify-center"><button className="btn-ghost" disabled={busy||page<=1} onClick={()=>void search(keyword,page-1)}>上一页</button><span>{page} / {pages}</span><button className="btn-ghost" disabled={busy||page>=pages} onClick={()=>void search(keyword,page+1)}>下一页</button></div>}
