@@ -2,11 +2,11 @@
    the inner button can receive focus and enlarge without reflowing a row. */
 .taste{
   --header:76px;--cols:6;--air:clamp(12px,1.7vw,30px);
-  --row-gap:clamp(20px,3.3svh,40px);--v-pad:15px;--min-frame:94px;--max-frame:min(20vw,292px);
+  --row-gap:clamp(20px,3.3svh,40px);--v-pad:15px;--min-frame:94px;--max-frame:min(22vw,356px);
   --frame:clamp(var(--min-frame),calc(45svh - 198px),var(--max-frame));
   position:relative;isolation:isolate;margin:auto;max-width:1760px;
-  min-height:calc(100svh - var(--header));padding:10px var(--gutter) max(22px,env(safe-area-inset-bottom));
-  display:grid;grid-template-rows:auto 1fr auto auto;grid-template-columns:minmax(0,1fr);
+  min-height:min(calc(100svh - var(--header)),calc(var(--max-frame) * 2 + var(--row-gap) + 424px));padding:clamp(22px,4svh,56px) var(--gutter) max(22px,env(safe-area-inset-bottom));
+  display:grid;grid-template-rows:auto minmax(min-content,1fr) auto auto;grid-template-columns:minmax(0,1fr);
   gap:clamp(14px,2.1svh,26px)
 }
 .taste[hidden]{display:none}
@@ -136,7 +136,7 @@
   .cinema .genreList button{font-size:13px;gap:5px}
 }
 @media(max-width:970px){
-  .taste{--header:120px;--max-frame:min(26vw,245px);--frame:clamp(var(--min-frame),calc(45svh - 227px),var(--max-frame));padding-top:3px}
+  .taste{--header:120px;--max-frame:min(26vw,245px);--frame:clamp(var(--min-frame),calc(45svh - 227px),var(--max-frame));padding-top:clamp(16px,3svh,36px)}
   .genreList{grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
   .cinema .genreList button{min-height:38px}
   .tasteDetail{gap:14px}
@@ -151,7 +151,7 @@
   .tasteCopy>div{gap:6px}
 }
 @media(max-width:670px){
-  .taste{--header:106px;--min-frame:82px;--max-frame:min(36vw,187px);--frame:clamp(var(--min-frame),calc(50svh - 252px),var(--max-frame));gap:12px;padding:7px var(--gutter) max(14px,env(safe-area-inset-bottom))}
+  .taste{--header:106px;--min-frame:82px;--max-frame:min(36vw,187px);--frame:clamp(var(--min-frame),calc(50svh - 252px),var(--max-frame));gap:12px;padding:16px var(--gutter) max(14px,env(safe-area-inset-bottom))}
   .tasteHead{gap:8px}
   .tasteHead h1{font-size:clamp(19px,5.3vw,24px)}
   .tasteState{font-size:12px;gap:6px;line-height:1.55}
@@ -183,7 +183,7 @@
   .tasteDetail{column-gap:7px}
 }
 @media(max-height:730px){
-  .taste{gap:10px;padding-top:0;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+  .taste{gap:10px;padding-top:12px;padding-bottom:max(12px,env(safe-area-inset-bottom))}
   .tasteHead h1{font-size:clamp(19px,2.2vw,28px)}
   .taste{--row-gap:18px;--v-pad:12px}
   .tasteDock{padding-top:8px}

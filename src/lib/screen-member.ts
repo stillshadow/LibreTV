@@ -25,8 +25,7 @@ export function sameSite(req:Request){
   return (!origin||origin===new URL(req.url).origin)&&req.headers.get('sec-fetch-site')!=='cross-site'
     &&req.headers.get('content-type')?.split(';')[0]==='application/json';
 }
-type Profile={id:string;name:string;code:string};
-const codePattern=/^[A-Za-z0-9_-]{24}$/;
+type Profile={id:string;name:string};
 const digest=(key:string)=>crypto.createHmac('sha256',process.env.PROXY_SECRET!).update('profile:'+key).digest('hex');
 export function currentMember(req:Request,session:string):Member{
   try{
@@ -35,35 +34,33 @@ export function currentMember(req:Request,session:string):Member{
   }catch{/* No member credential for this site login. */}
   return {id:digest(session).slice(0,32),name:'访客',guest:true};
 }
-export async function memberAction(req:Request,session:string,member:Member,input:Record<string,unknown>){
+const ensureMembers=(db:DB)=>db.prepare('CREATE TABLE IF NOT EXISTS yingge_members (id TEXT PRIMARY KEY,proof TEXT UNIQUE NOT NULL,name TEXT NOT NULL)').run();
+export async function memberAction(req:Request,session:string,member:Member|null,input:Record<string,unknown>){
+  const name=typeof input.name==='string'?input.name.trim().normalize('NFC'):'';
+  if(input.op!=='use'||!name||name.length>20||/[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(name))
+    return json({error:'请输入 1 至 20 个字符的用户名'},400);
   const db=await database();
-  const context='viewer:'+session;
-  if(input.op==='code'&&!member.guest)return json({code:unwrap<Profile>(context,cookie(req,profileCookie)).code});
-  const lock=(p?:Profile)=>{
-    const res=json({ok:true,...(p&&input.op==='create'?{code:p.code}:{})});
-    const secure=process.env.COOKIE_SECURE==='true'||new URL(req.url).protocol==='https:';
-    res.cookies.set(profileCookie,p?wrap(context,p):'',{httpOnly:true,secure,path:'/',sameSite:'strict',maxAge:p?90*86400:0});
-    return res;
-  };
-  if(input.op==='leave')return lock();
-  await db.prepare('CREATE TABLE IF NOT EXISTS yingge_members (id TEXT PRIMARY KEY,proof TEXT UNIQUE NOT NULL,name TEXT NOT NULL)').run();
-  if(input.op==='join'&&typeof input.code==='string'&&codePattern.test(input.code)){
-    const row=await db.prepare('SELECT id,name FROM yingge_members WHERE proof=?').bind(digest(input.code)).first<{id:string;name:string}>();
-    if(row)return lock({...row,code:input.code});
-    return json({error:'同步码不正确，请检查后再试'},403);
-  }
-  if(input.op==='create'&&typeof input.name==='string'&&/^[^\x00-\x1f]{1,20}$/.test(input.name.trim())){
-    const p={id:crypto.randomBytes(16).toString('hex'),code:crypto.randomBytes(18).toString('base64url'),name:input.name.trim()};
-    await ensureEntries(db);
-    const create=db.prepare('INSERT INTO yingge_members(id,proof,name) VALUES(?,?,?)').bind(p.id,digest(p.code),p.name);
-    // Only the current anonymous viewer can adopt their own data. Another
-    // member on the same device always gets a clean profile.
-    if(member.guest&&input.adopt===true){
-      await db.batch([create,db.prepare('UPDATE yingge_entries SET viewer=? WHERE viewer=?').bind(p.id,member.id)]);
+  await ensureMembers(db);
+  // Old releases allowed duplicate nicknames. Never pick one of those histories at random.
+  const find=()=>db.prepare('SELECT id,name FROM yingge_members WHERE name=? LIMIT 2').bind(name).all<Profile>();
+  let matches=(await find()).results;
+  if(!matches.length){
+    const id=crypto.randomBytes(16).toString('hex');
+    // The existing unique proof column serializes simultaneous first logins by name.
+    const create=db.prepare('INSERT OR IGNORE INTO yingge_members(id,proof,name) VALUES(?,?,?)')
+      .bind(id,digest('username:'+name),name);
+    if(member?.guest){
+      await ensureEntries(db);
+      await db.batch([create,db.prepare('UPDATE yingge_entries SET viewer=? WHERE viewer=? AND EXISTS (SELECT 1 FROM yingge_members WHERE id=?)')
+        .bind(id,member.id,id)]);
     }else await create.run();
-    return lock(p);
+    matches=(await find()).results;
   }
-  return json({error:'请输入成员昵称或 24 位同步码'},400);
+  if(matches.length!==1)return json({error:'旧用户重名，请换一个用户名。原有记录仍保留在原设备的用户下。'},422);
+  const res=json({ok:true});
+  const secure=process.env.COOKIE_SECURE==='true'||new URL(req.url).protocol==='https:';
+  res.cookies.set(profileCookie,wrap('viewer:'+session,matches[0]),{httpOnly:true,secure,path:'/',sameSite:'strict',maxAge:90*86400});
+  return res;
 }
 type DB=Awaited<ReturnType<typeof database>>;
 const ensureEntries=(db:DB)=>db.prepare('CREATE TABLE IF NOT EXISTS yingge_entries(viewer TEXT NOT NULL,k TEXT NOT NULL,v TEXT,rev INTEGER NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(viewer,k))').run();
@@ -127,4 +124,25 @@ export async function memberCounts(){
   await ensureEntries(db);
   return db.prepare("SELECT COUNT(DISTINCT viewer) AS accounts,COUNT(*) AS records FROM yingge_entries WHERE v IS NOT NULL AND k LIKE 'play:%'")
     .first<{accounts:number;records:number}>();
+}
+
+export async function watchHistory(before?:{updated:number;row:number}){
+  const db=await database();
+  await Promise.all([ensureEntries(db),ensureMembers(db)]);
+  const page=await db.prepare(`SELECT e.rowid AS row,e.updated,e.v, m.name,substr(e.viewer,1,6) AS guest
+    FROM yingge_entries e LEFT JOIN yingge_members m ON m.id=e.viewer
+    WHERE e.v IS NOT NULL AND e.k LIKE 'play:%' AND (e.updated,e.rowid)<(?,?)
+    ORDER BY e.updated DESC,e.rowid DESC LIMIT 31`)
+    .bind(before?.updated??Number.MAX_SAFE_INTEGER,before?.row??Number.MAX_SAFE_INTEGER)
+    .all<{row:number;updated:number;v:string;name:string|null;guest:string}>();
+  const rows=page.results.slice(0,30);
+  const items=rows.flatMap(r=>{
+    try{
+      const {title,label,time,duration,year}=JSON.parse(r.v) as Progress;
+      if(typeof title!=='string'||typeof label!=='string'||!seconds(time,604800)||!seconds(duration,604800))return [];
+      return [{name:r.name||'访客 · '+r.guest,title,label,time,duration,year,updated:r.updated}];
+    }catch{return []}
+  });
+  const last=rows.at(-1);
+  return {items,next:page.results.length>30&&last?{row:last.row,updated:last.updated}:null};
 }

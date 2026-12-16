@@ -1,5 +1,6 @@
 import { SESSION_COOKIE, checkRateLimit, signSession, clearRateLimit } from '@/lib/auth';
-import {json} from '@/lib/screen-member';
+import {createHash} from 'node:crypto';
+import {json,memberAction} from '@/lib/screen-member';
 import { accepts, hasPassword, readAccess, sessionScope, verified } from '@/lib/private-access';
 
 export const runtime = 'nodejs';
@@ -24,12 +25,13 @@ export async function POST(req: Request) {
   if (external(req) || req.headers.get('content-type')?.split(';')[0] !== 'application/json') return json({error:'无效请求'},403);
   const ip = req.headers.get('cf-connecting-ip') || req.headers.get('x-real-ip') || 'unknown';
   if (!checkRateLimit(ip)) return json({error:'尝试次数过多，请 10 分钟后再试'},429);
-  let password: unknown;
+  let password: unknown,name:unknown;
   try {
     if (Number(req.headers.get('content-length')) > 4096) throw Error();
     const text = await req.text();
     if (text.length > 4096) throw Error();
-    password = JSON.parse(text)?.password;
+    const input=JSON.parse(text);
+    password=input?.password;name=input?.name;
     if(typeof password !== 'string' || password.length > 1024) throw Error();
   } catch { return json({error:'请求格式错误'},400); }
   try {
@@ -39,6 +41,13 @@ export async function POST(req: Request) {
     clearRateLimit(ip);
     const {token,expiresAt} = signSession(sessionScope(access));
     const res = clearPan(req);
+    if(name!==undefined){
+      const profile=await memberAction(req,createHash('sha256').update(token).digest('hex'),null,{op:'use',name});
+      if(!profile.ok)return profile;
+      const cookie=profile.cookies.get('yingge_profile');
+      if(!cookie)throw Error();
+      res.cookies.set(cookie);
+    }
     res.cookies.set(SESSION_COOKIE,token,{...cookieOptions(req),maxAge:Math.floor((expiresAt-Date.now())/1000)});
     return res;
   } catch { return json({error:'暂时无法验证站点密码'},503); }

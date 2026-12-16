@@ -26,6 +26,7 @@ export function recheckSession(){window.dispatchEvent(new Event(changeKey))}
 export function AuthProvider({children}:{children:ReactNode}){
   const [status,setStatus]=useState<Status|null>(null);
   const [busy,setBusy]=useState(false);
+  const [name,setName]=useState('');
   const [password,setPassword]=useState('');
   const [error,setError]=useState('');
   const epoch=useRef(0);
@@ -63,13 +64,13 @@ export function AuthProvider({children}:{children:ReactNode}){
   },[check]);
 
   async function login(){
-    if(busy||!password)return;
+    if(busy||!password||!name.trim())return;
     setBusy(true);setError('');
     try{
       const res=await fetch('/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({password}),signal:AbortSignal.timeout(12000)});
+        body:JSON.stringify({password,name:name.trim()}),signal:AbortSignal.timeout(12000)});
       if(!res.ok){setError((await res.json()).error||'验证失败');return}
-      announceSessionChange();
+      setName('');announceSessionChange();
       await check();
     }catch{setError('验证未完成，请检查连接后再试。')}
     finally{setPassword('');setBusy(false)}
@@ -98,11 +99,14 @@ export function AuthProvider({children}:{children:ReactNode}){
         {error&&<button className="btn-primary" onClick={recheckSession}>重新连接</button>}</>
       :!status.passwordRequired?<p>站点尚未开放，请联系站点主人。</p>
       :<form className="space-y-4" onSubmit={event=>{event.preventDefault();void login()}}>
-        <p className="text-muted text-sm">输入站点密码，挑一部今晚想看的电影。</p>
+        <p className="text-muted text-sm">新用户名会自动创建，换设备用同名就能续看。</p>
+        <input className="input w-full" aria-label="用户名" placeholder="用户名" autoComplete="username" maxLength={20}
+          value={name} disabled={busy} onChange={event=>setName(event.target.value)} required/>
         <input className="input w-full" type="password" aria-label="站点密码" placeholder="站点密码" autoComplete="current-password"
           value={password} disabled={busy} onChange={event=>setPassword(event.target.value)} required/>
         {error&&<p role="alert" className="text-sm text-danger">{error}</p>}
-        <button className="btn-primary w-full" disabled={busy||!password}>{busy?'正在验证…':'进入小站'}</button>
+        <button className="btn-primary w-full" disabled={busy||!password||!name.trim()}>{busy?'正在验证…':'进入小站'}</button>
+        <p className="text-muted text-xs">登录后，同名用户共享进度、收藏和搜索记录。站长可查看观看记录。</p>
       </form>}
     </section>
   </main>;

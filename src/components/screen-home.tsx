@@ -12,56 +12,41 @@ import {PictureCredits} from './film-credit';
 import {TasteStage} from './taste-stage';
 import {ScreenWatch} from './screen-watch';
 
-function Profile({member,close}:{member:Member;close:()=>void}){
+function Profile({member,close}:{member:Member;close?:()=>void}){
   const ref=useRef<HTMLDialogElement>(null);
-  const [mode,setMode]=useState<'main'|'create'|'join'>('main');
-  const [text,setText]=useState(''),[secret,setSecret]=useState(''),[error,setError]=useState('');
-  const [loading,setLoading]=useState(false),[adopt,setAdopt]=useState(member.guest);
-  const {logout}=useAuth(),{toast}=useToast();
-  useEffect(()=>{const el=ref.current!;el.showModal();return()=>el.close()},[]);
-  async function submit(op:string){
-    if(loading)return;
+  const [text,setText]=useState(''),[error,setError]=useState('');
+  const [loading,setLoading]=useState(false);
+  const {logout}=useAuth();
+  useEffect(()=>{const el=ref.current;if(!el)return;el.showModal();return()=>el.close()},[]);
+  async function submit(){
+    if(loading||!text.trim())return;
     setLoading(true);setError('');
     try{
-      const response=await screen<{code?:string}>({action:'member',viewer:member.id,op,name:text.trim(),code:text.trim(),adopt});
-      if(op==='code'){setSecret(response.code||'');return}
-      if(op==='create')toast('成员已创建，点击头像可查看并保存同步码');
+      await screen({action:'member',viewer:member.id,op:'use',name:text.trim()});
       announceSessionChange();recheckSession();
     }catch(e){setError((e as Error).message)}
     finally{setLoading(false)}
   }
-  function select(next:typeof mode){setText('');setMode(next);setSecret('');setError('')}
-  return <dialog className="profilePanel" ref={ref} onCancel={close} aria-labelledby="profileTitle">
-    <div className="bar"><h2 id="profileTitle">{mode==='main'?'谁在观看？':mode==='create'?'新建成员':'在这台设备上继续'}</h2>
-      <button aria-label="关闭" onClick={close}><Icon name="close"/></button></div>
-    {mode==='main'?<>
-      <div className="person"><span className="avatar">{member.name[0]}</span><strong>{member.name}</strong></div>
-      <p>{member.guest?'访客记录只属于本次站点登录。创建成员后，可在手机和电脑间同步。':'选片偏好、观看进度、收藏和搜索记录仅在本成员的设备间同步。'}</p>
-      {!member.guest&&(!secret?<button className="mainAction" disabled={loading} onClick={()=>submit('code')}>查看我的同步码</button>:
-        <div className="shareCode">
-          <code>{secret}</code>
-          <button onClick={()=>navigator.clipboard.writeText(secret).then(()=>toast('同步码已复制')).catch(()=>toast('请选中同步码手动复制'))}>复制</button>
-          <p>在另一台设备登录小站后，选择「使用同步码」。请妥善保管，这串码可以访问你的个人记录。</p>
-        </div>)}
-      <button className={member.guest?'mainAction':''} onClick={()=>select('create')}><Icon name="plus"/>新建成员</button>
-      <button onClick={()=>select('join')}><Icon name="link"/>使用同步码</button>
-      {!member.guest&&<button disabled={loading} onClick={()=>submit('leave')}>切回访客</button>}
-      <button disabled={loading} onClick={()=>void logout()}>退出小站</button>
-    </>:<form onSubmit={e=>{e.preventDefault();void submit(mode)}}>
-      <label>{mode==='create'?'成员昵称':'个人同步码'}
-        <input autoFocus required value={text} onChange={e=>setText(e.target.value)}
-          minLength={mode==='create'?1:24} maxLength={mode==='create'?20:24}
-          type={mode==='create'?'text':'password'} placeholder={mode==='create'?'怎么称呼你？':'24 位同步码'} autoComplete="off"/>
+  const form=<>
+    <div className="bar"><h2 id="profileTitle">{member.guest?'谁在观看？':'切换用户'}</h2>
+      {close&&<button aria-label="关闭" onClick={close}><Icon name="close"/></button>}</div>
+    {!member.guest&&<p>当前用户 · {member.name}</p>}
+    <form onSubmit={event=>{event.preventDefault();void submit()}}>
+      <label>用户名
+        <input required maxLength={20} value={text} onChange={e=>setText(e.target.value)}
+          placeholder="怎么称呼你？" autoComplete="off" autoFocus/>
       </label>
-      {mode==='join'?<p>在原设备选择头像，点「查看我的同步码」。</p>:<>
-        <p>创建后请在头像菜单中保存同步码，以便在其他设备登录。</p>
-        {member.guest&&<label><input type="checkbox" checked={adopt} onChange={e=>setAdopt(e.target.checked)}/>带上本次访客记录</label>}
-      </>}
-      <button type="submit" disabled={loading||!text.trim()} className="mainAction">{mode==='create'?'创建并使用':'切换成员'}</button>
-      <button type="button" disabled={loading} onClick={()=>select('main')}>返回</button>
-    </form>}
-    {error&&<p role="alert">{error}</p>}
-  </dialog>;
+      <p>新用户名会自动创建。换设备时输入相同的用户名，就能继续观看。</p>
+      <p className="profilePrivacy">同站用户输入同名即可查看和修改进度、收藏与搜索记录。站长可查看观看记录。</p>
+      {error&&<p role="alert">{error}</p>}
+      <button className="mainAction" disabled={loading||!text.trim()}>{loading?'正在进入…':member.guest?'进入小站':'切换用户'}</button>
+    </form>
+    <button disabled={loading} onClick={()=>void logout()}>退出小站</button>
+  </>;
+  if(member.guest)return <div className="profileGate"><section className="profilePanel" aria-labelledby="profileTitle">
+    <strong className="profileBrand"><Play/>池边影的影视小站</strong>{form}
+  </section></div>;
+  return <dialog className="profilePanel" ref={ref} onCancel={close} aria-labelledby="profileTitle">{form}</dialog>;
 }
 
 export function ScreenHome(){
@@ -103,7 +88,7 @@ export function ScreenHome(){
   },[attempt,toast]);
   const write=useCallback<Write>((key,value)=>diary.current?.write(key,value),[]);
   return <main className="cinema">
-    {view?<Library view={view} rows={rows} write={write} status={failure?'离线，恢复连接后同步':pending?'同步中':'已同步'}/>:
+    {view?.member.guest?<Profile member={view.member}/>:view?<Library view={view} rows={rows} write={write} status={failure?'离线，恢复连接后同步':pending?'同步中':'已同步'}/>:
     <div className="waitState" role="status">{failure?<><p>未能读取成员和片源</p><button onClick={()=>setAttempt(n=>n+1)}>重新连接</button></>:'正在打开池边影的影视小站…'}</div>}
   </main>;
 }
@@ -245,7 +230,7 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
       </form>
       {!searching&&!query&&<button className="quickSearch" aria-label="搜索影片" onClick={openSearch}><Icon name="search"/></button>}
       <button className="who" title={member.name+' · '+status} onClick={()=>setProfile(true)}>
-        <span className="avatar">{member.name[0]}</span><span>{member.name}<small>{member.guest?'成员与同步':status}</small></span>
+        <span className="avatar">{Array.from(member.name)[0]}</span><span>{member.name}<small>{status}</small></span>
       </button>
     </header>
     <TasteStage visible={visibleHome} viewer={key} preferences={items.get('tastes')?.value}
@@ -283,7 +268,7 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
         <PictureCredits films={results.slice(0,limit)}/>
         {!sources.some(s=>s.kind!=='collection')&&<p className="adminHint">{sources.length?'当前仅启用开放电影。':'暂无可用片源。'}站长可在工作台「影阁 → 管理」添加片源或订阅。</p>}
       </>}
-      <footer>池边影的影视小站 · {member.guest?'访客记录仅在本次登录有效':status} <span>v{process.env.APP_VERSION}</span></footer>
+      <footer>池边影的影视小站 · {status} <span>v{process.env.APP_VERSION}</span></footer>
     </div>
     </div>
     {profile&&<Profile member={member} close={()=>setProfile(false)}/>}

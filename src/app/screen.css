@@ -88,14 +88,18 @@
 .cinema footer{display:flex;gap:12px;justify-content:space-between;padding:26px 0 36px;margin-top:42px;border-top:1px solid var(--edge)}
 .profilePanel{margin:auto;background:var(--layer);border:1px solid var(--edge);color:var(--type);border-radius:22px;padding:24px;width:min(92vw,414px);box-shadow:0 25px 80px #0006}
 .profilePanel::backdrop{background:#040910ba;backdrop-filter:blur(6px)}
-.profilePanel[open],.profilePanel form,.shareCode{display:grid;gap:12px}
+.profilePanel[open],.profilePanel form,.profileGate .profilePanel{display:grid;gap:12px}
 .cinema .profilePanel .bar{margin:0}
 .person{gap:12px;overflow-wrap:anywhere}
 .profilePanel p{font-size:14px;line-height:1.7;color:var(--dim)}
 .profilePanel input:not([type=checkbox]){display:block;width:100%;margin:8px 0;font-size:16px}
 .profilePanel input[type=checkbox]{margin-right:8px}
 .profilePanel button:not(.mainAction){background:var(--lift)}
-.shareCode code{user-select:all;word-break:break-all;color:var(--mint)}
+.profileGate{min-height:100dvh;display:grid;place-items:center;padding:24px 0;background:radial-gradient(ellipse at 30% 26%,#163739,transparent 58%),radial-gradient(ellipse at 90% 80%,#242234,transparent 60%)}
+.profileBrand{display:flex;align-items:center;gap:8px;color:var(--mint);font-size:14px;margin-bottom:10px}
+.profilePanel .profilePrivacy{font-size:12px}
+.profilePanel [role=alert]{color:#ffb6af}
+.profilePanel .mainAction{min-height:44px}
 .watchGrid{display:grid;grid-template-columns:minmax(0,1fr) clamp(270px,24vw,380px);gap:18px 22px;padding-bottom:40px}
 .watchHeader{grid-column:1/-1;gap:14px;padding-top:22px;min-width:0}
 .watchHeader h1,.watchHeader span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:19px}

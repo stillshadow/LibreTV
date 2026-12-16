@@ -3,9 +3,11 @@ import app from '../.open-next/worker.js';
 import {createCipheriv} from 'node:crypto';
 const sample=new Uint8Array([0x1a,0x45,0xdf,0xa3,0x80,0xe0,0x88,0xb0,0x82,0x0f,0,0xba,0x82,0x06,0xb2]);
 const playlist=text=>new Response('#EXTM3U\n'+text+'\n',{headers:{'Content-Type':'application/vnd.apple.mpegurl'}});
+let testJwk,seed;
 globalThis.fetch=async(input,init)=>{
   const url=new URL(typeof input==='string'?input:input.url||input.href);
   const h=new Headers(init?.headers||input.headers);
+  if(url.href==='https://token.actions.githubusercontent.com/.well-known/jwks')return Response.json({keys:[testJwk]});
   if(url.href==='https://api.deepseek.com/chat/completions'){
     const body=JSON.parse(init?.body||await input.text());
     const data=JSON.parse(body.messages[1].content);
@@ -50,4 +52,20 @@ globalThis.fetch=async(input,init)=>{
   }
   throw Error('Unrecognised fixture');
 };
-export default app;
+export default {async fetch(req,env,ctx){
+  // Model a pre-username database, including two people who used the same nickname.
+  if(env.TEST_JWK){
+    seed??=env.HISTORY_DB.batch([
+      env.HISTORY_DB.prepare('CREATE TABLE IF NOT EXISTS yingge_members (id TEXT PRIMARY KEY,proof TEXT UNIQUE NOT NULL,name TEXT NOT NULL)'),
+      ...['原昵称','重名','重名'].map((name,i)=>env.HISTORY_DB.prepare('INSERT OR IGNORE INTO yingge_members(id,proof,name) VALUES(?,?,?)')
+        .bind(String(i+1).repeat(32),String(i+1).repeat(64),name))
+    ]);
+    await seed;
+  }
+  // Only admin paths need the production HTTPS origin for their signed payloads.
+  if(new URL(req.url).pathname.startsWith('/api/owner')){
+    testJwk=JSON.parse(env.TEST_JWK);
+    req=new Request(req.url.replace(/^http:/,'https:'),req);
+  }
+  return app.fetch(req,env,ctx);
+}};

@@ -1,6 +1,7 @@
+import {approvedRelease} from '@/lib/screen-build';
 import {changeDevices,readDevices,validFingerprint} from '@/lib/screen-devices';
 import crypto from 'node:crypto';
-import {json,memberCounts} from '@/lib/screen-member';
+import {json,memberCounts,watchHistory} from '@/lib/screen-member';
 import {hasPassword,readAccess,rotate} from '@/lib/private-access';
 import {catalog,adminSources,saveCatalog,active} from '@/lib/screen-catalog';
 import {cinemaStatus,configureRank,validRankChange} from '@/lib/pan-rank';
@@ -12,7 +13,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 // No bearer credential, visitor session, desktop query parameter or browser
-// origin grants administration. Only a paired installation can sign a request.
+// origin grants administration. Accept signed requests from trusted private releases or legacy paired installations.
 function authentic(req: Request, body: string) {
   try {
     const fingerprint = process.env.YINGGE_OWNER_FINGERPRINT;
@@ -42,10 +43,17 @@ export async function POST(req: Request) {
   const primary=signer.primary===signer.caller;
   let input;
   try { input = JSON.parse(body); } catch { return json({error:'请求无效'},400); }
-  if (!['status','password','revoke','sources','audit','rank','coverage','devices'].includes(input?.action)) return json({error:'未知操作'},400);
+  if (!['status','password','revoke','sources','audit','rank','coverage','devices','history'].includes(input?.action)) return json({error:'未知操作'},400);
   try {
     let registry=await readDevices(signer.primary);
-    if(!primary&&(!registry.items.some(d=>d.fingerprint===signer.caller)||input.action==='devices'))return denied();
+    if(!primary&&(input.action==='devices'||(!registry.items.some(d=>d.fingerprint===signer.caller)&&!await approvedRelease(signer.caller))))return denied();
+    if(input.action==='history'){
+      if(input.revision!==(await readAccess()).revision)return json({error:'请刷新站点状态'},409);
+      const before=input.before;
+      if(before!==undefined&&(!Number.isSafeInteger(before?.row)||before.row<1||
+        !Number.isSafeInteger(before?.updated)||before.updated<0))return json({error:'分页参数无效'},400);
+      return json(await watchHistory(before));
+    }
     if(input.action==='audit'){
       if(typeof input.id!=='string'||!/^(openfilms|[a-f0-9]{24})$/.test(input.id))return json({error:'请刷新目录'},409);
       const query=typeof input.query==='string'?input.query.trim().slice(0,80):'';

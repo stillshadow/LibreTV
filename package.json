@@ -1,6 +1,6 @@
 {
   "name": "libretv",
-  "version": "3.1.4",
+  "version": "3.1.5",
   "private": true,
   "description": "池边影的影视小站 · 按兴趣选片与多源高清观影",
   "license": "AGPL-3.0-or-later",
@@ -32,6 +32,7 @@
     "dexie": "^4.0.8",
     "dexie-react-hooks": "^1.1.7",
     "hls.js": "^1.5.17",
+    "jose": "^6.3.1",
     "mediabunny": "1.66.7",
     "mpegts.js": "^1.8.2",
     "mux.js": "^6.3.0",

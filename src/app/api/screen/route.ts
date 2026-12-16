@@ -25,12 +25,14 @@ export async function POST(req:Request){
     const member=currentMember(req,session);
     const {action,source,query,id,ticket}=input;
     if(action==='view'){
+      if(member.guest)return json({member,sources:[],entries:[],ai:false,cursor:Date.now()});
       const [sources,records,ai]=await Promise.all([catalog().then(publicSources).then(prioritized),
         entries(member.id),cinemaStatus().then(s=>s.enabled).catch(()=>false)]);
       return json({member,sources,entries:records,ai,cursor:Date.now()});
     }
     if(input.viewer!==member.id)return json({error:'成员已切换，请刷新页面'},409);
     if(action==='member')return await memberAction(req,session,member,input);
+    if(member.guest)return json({error:'请先输入用户名'},403);
     if(action==='write')return await writeEntry(member.id,input);
     if(action==='discover'){
       const genres=tastes(input.genres);
