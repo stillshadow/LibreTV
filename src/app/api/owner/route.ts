@@ -1,3 +1,4 @@
+import {changeDevices,readDevices,validFingerprint} from '@/lib/screen-devices';
 import crypto from 'node:crypto';
 import {json,memberCounts} from '@/lib/screen-member';
 import {hasPassword,readAccess,rotate} from '@/lib/private-access';
@@ -11,21 +12,21 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 // No bearer credential, visitor session, desktop query parameter or browser
-// origin grants administration. Only the paired installation can sign a request.
+// origin grants administration. Only a paired installation can sign a request.
 function authentic(req: Request, body: string) {
   try {
     const fingerprint = process.env.YINGGE_OWNER_FINGERPRINT;
     const url = new URL(req.url);
-    if (!fingerprint || url.origin !== process.env.YINGGE_OWNER_ORIGIN || url.pathname !== '/api/owner' || url.search) return false;
+    if (!validFingerprint(fingerprint) || url.origin !== process.env.YINGGE_OWNER_ORIGIN || url.pathname !== '/api/owner' || url.search) return false;
     const time = req.headers.get('x-yingge-time') || '';
     if (!/^\d{13}$/.test(time) || Math.abs(Date.now()-Number(time)) > 90_000) return false;
     const bytes = Buffer.from(req.headers.get('x-yingge-device') || '', 'base64url');
-    if (bytes.length !== 44 || crypto.createHash('sha256').update(bytes).digest('hex') !== fingerprint) return false;
+    if (bytes.length !== 44) return false;
     const key = crypto.createPublicKey({key: bytes, type: 'spki', format: 'der'});
     const signature = Buffer.from(req.headers.get('x-yingge-signature') || '', 'base64url');
     return key.asymmetricKeyType === 'ed25519' && signature.length === 64 && crypto.verify(
       null, Buffer.from('POST\n'+url.href+'\n'+time+'\n'+body), key, signature
-    );
+    ) && {primary:fingerprint,caller:crypto.createHash('sha256').update(bytes).digest('hex')};
   } catch { return false; }
 }
 
@@ -35,11 +36,16 @@ export async function POST(req: Request) {
       req.headers.get('content-type')?.split(';')[0] !== 'application/json' ||
       Number(req.headers.get('content-length')) > 4096) return denied();
   const body = await req.text().catch(()=>'');
-  if (!body || body.length > 4096 || !authentic(req,body)) return denied();
+  if (!body || body.length > 4096) return denied();
+  const signer=authentic(req,body);
+  if(!signer)return denied();
+  const primary=signer.primary===signer.caller;
   let input;
   try { input = JSON.parse(body); } catch { return json({error:'请求无效'},400); }
-  if (!['status','password','revoke','sources','audit','rank','coverage'].includes(input?.action)) return json({error:'未知操作'},400);
+  if (!['status','password','revoke','sources','audit','rank','coverage','devices'].includes(input?.action)) return json({error:'未知操作'},400);
   try {
+    let registry=await readDevices(signer.primary);
+    if(!primary&&(!registry.items.some(d=>d.fingerprint===signer.caller)||input.action==='devices'))return denied();
     if(input.action==='audit'){
       if(typeof input.id!=='string'||!/^(openfilms|[a-f0-9]{24})$/.test(input.id))return json({error:'请刷新目录'},409);
       const query=typeof input.query==='string'?input.query.trim().slice(0,80):'';
@@ -60,7 +66,13 @@ export async function POST(req: Request) {
       return json({count:cards.length,posters:cards.filter(f=>f.poster).length,
         indexed:cards.filter(f=>f.poster?.startsWith('/api/media?')).length,elapsedMs:Date.now()-started});
     }
-    if(input.action==='rank'){
+    if(input.action==='devices'){
+      if(input.revision!==access.revision||input.deviceRevision!==registry.revision)return json({error:'请刷新设备列表'},409);
+      const next=await changeDevices(signer.primary,registry,input);
+      if(next===null)return json({error:'设备名称或指纹无效'},400);
+      if(!next)return json({error:'请刷新设备列表'},409);
+      registry=next;
+    }else if(input.action==='rank'){
       if(input.revision!==access.revision)return json({error:'请刷新站点设置'},409);
       if(typeof input.cinema!=='boolean'||input.automatic!==undefined||input.organize!==undefined||!validRankChange(input))
         return json({error:'请检查 DeepSeek 密钥和每日上限'},400);
@@ -84,6 +96,6 @@ export async function POST(req: Request) {
     }
     const [sources,ai,counts]=await Promise.all([catalog().then(adminSources),cinemaStatus().catch(()=>null),memberCounts().catch(()=>null)]);
     return json({version:process.env.APP_VERSION || 'dev',revision:access.revision,changed:access.changed,
-      protected:hasPassword(access),pan:false,search:sources.active>0,sources,ai,counts});
+      devices:primary?{primary,...registry}:{primary},protected:hasPassword(access),pan:false,search:sources.active>0,sources,ai,counts});
   } catch { return json({error:'访问设置暂时不可用'},503); }
 }

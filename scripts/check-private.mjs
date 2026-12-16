@@ -67,8 +67,25 @@ try {
   assert.equal(owner.sources.active,4);
   assert.equal(owner.ai.configured,false);
   assert.equal(owner.ai.enabled,false);
+  const secondary=crypto.generateKeyPairSync('ed25519');
+  const secondId=crypto.createHash('sha256').update(publicBytes(secondary)).digest('hex');
+  const otherKey={key:secondary};
+  const grant={action:'devices',revision,deviceRevision:owner.devices.revision,op:'add',confirmed:true,name:'第二台',fingerprint:secondId};
+  assert.equal(owner.devices.primary,true);
+  assert.equal((await admin({action:'status'},otherKey)).status,403);
+  assert.equal((await admin({...grant,confirmed:false})).status,400);
+  assert.equal((await admin({...grant,fingerprint})).status,400);
+  const paired=await check(grant);
+  assert.equal(paired.devices.items[0].fingerprint,secondId);
+  assert.equal((await admin(grant)).status,409);
+  assert.deepEqual((await check({action:'status'},otherKey)).devices,{primary:false});
+  assert.equal((await admin({...grant,deviceRevision:paired.devices.revision,op:'remove'},otherKey)).status,403);
   const sourceInput={action:'sources',revision,catalogRevision:owner.sources.revision,op:'add',kind:'cms',name:'一号',url:'https://example.com/vod?secret=catalog-secret'};
-  const result=await check(sourceInput);
+  const result=await check(sourceInput,otherKey);
+  const unpaired=await check({...grant,deviceRevision:paired.devices.revision,op:'remove'});
+  assert.deepEqual(unpaired.devices.items,[]);
+  assert.equal((await admin({action:'status'},otherKey)).status,403);
+  assert.equal((await admin(grant)).status,409);
   assert.equal(result.sources.active,5);
   assert.equal((await admin(sourceInput)).status,409);
   assert(!JSON.stringify(result).includes('catalog-secret'));
@@ -202,6 +219,19 @@ try {
   const third=await post('/api/screen',{action:'member',viewer:mine.member.id,op:'create',name:'乙',adopt:true},memberB);
   const other=b+'; '+firstCookie(third);
   assert.equal((await view(other)).entries.length,0);
+  let catalogState=(await check({action:'status'})).sources;
+  const collections=catalogState.items.filter(s=>s.kind==='collection').reverse();
+  assert.equal(collections.length,4);
+  for(const item of collections){
+    const remove={action:'sources',op:'remove',revision,catalogRevision:catalogState.revision,id:item.id};
+    assert.equal((await admin(remove)).status,400);
+    await check({...remove,confirmed:true});
+    catalogState=(await check({action:'status'})).sources;
+    assert(!catalogState.items.some(s=>s.id===item.id));
+  }
+  assert(!catalogState.items.some(s=>s.kind==='collection'));
+  assert(catalogState.items.some(s=>s.kind==='cms'));
+  console.log('PASS secondary device management, revocation, stale changes and persistent built-in removals');
   const newPassword=crypto.randomUUID();
   const locked=await check({action:'password',revision,password:newPassword});
   assert.equal((await get(target,a)).status,401);

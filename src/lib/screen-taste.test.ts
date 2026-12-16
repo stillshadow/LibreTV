@@ -68,6 +68,10 @@ describe('expanded collections and sampling',()=>{
     expect(active({revision:'x',rows:disabled})).toHaveLength(0);
     const sources=includeCollections([base]);sources[1].enabled=false;
     expect(includeCollections(sources)).toEqual(sources);
+    for(const removed of sources){
+      const remaining=sources.filter(row=>row.id!==removed.id);
+      expect(includeCollections(JSON.parse(JSON.stringify(remaining)))).toEqual(remaining);
+    }
     expect(includeCollections([])).toEqual([]);
   });
   it('ships complete local artwork, signed streams and searchable film metadata',async()=>{

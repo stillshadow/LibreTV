@@ -281,7 +281,7 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
           {action==='scan'?'继续检测下一批':action==='clear'?'查看全部':'继续加载'}
         </button>}
         <PictureCredits films={results.slice(0,limit)}/>
-        {!sources.some(s=>s.kind!=='collection')&&<p className="adminHint">当前仅启用开放电影。站长可在工作台「影视小站 → 管理」添加片源或订阅。</p>}
+        {!sources.some(s=>s.kind!=='collection')&&<p className="adminHint">{sources.length?'当前仅启用开放电影。':'暂无可用片源。'}站长可在工作台「影阁 → 管理」添加片源或订阅。</p>}
       </>}
       <footer>池边影的影视小站 · {member.guest?'访客记录仅在本次登录有效':status} <span>v{process.env.APP_VERSION}</span></footer>
     </div>

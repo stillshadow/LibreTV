@@ -9,7 +9,7 @@ import {keyBelongsToSubscription,subKeyPrefix} from './source-key';
 import type {CatalogItem} from './screen';
 
 type Kind='cms'|'film'|'subscription'|'collection';
-export type Source = { id:string; kind:Kind; name:string; url:string; enabled:boolean; parent?:string; refreshed?:number };
+export type Source = { id:string; kind:Kind; name:string; url:string; enabled:boolean; parent?:string; refreshed?:number; collectionsSeeded?:boolean };
 type Catalog={revision:string;rows:Source[]};
 export const makeId=(raw:string)=>crypto.createHash('sha256').update(raw).digest('hex').slice(0,24);
 const version=()=>crypto.randomBytes(16).toString('hex');
@@ -48,12 +48,13 @@ export const collections=[
 ];
 export function includeCollections(rows:Source[]){
   const base=rows.find(row=>row.kind==='collection'&&row.id==='openfilms');
-  if(!base)return rows;
+  if(!base||base.collectionsSeeded)return rows;
   // Preserve existing opt-outs on upgrade. Each new collection can subsequently
   // be toggled separately by the paired owner.
   const added:Source[]=collections.filter(item=>!rows.some(r=>r.id===item.id))
     .map(item=>({...item,kind:'collection',enabled:base.enabled,url:''}));
-  return rows.concat(added.slice(0,Math.max(0,1000-rows.length)));
+  return rows.map(row=>row===base?{...row,collectionsSeeded:true}:row)
+    .concat(added.slice(0,Math.max(0,1000-rows.length)));
 }
 export function active(c:Catalog):Source[]{
   const disabled=new Set(c.rows.filter(r=>!r.enabled).map(r=>r.id));
@@ -87,7 +88,8 @@ export async function catalog():Promise<Catalog>{
   if(!row){
     // Only the source list is reused. Never copy legacy shared history, skip
     // marks, favourites or a user's viewing data into a family profile.
-    const original=fromLegacy(await readLegacy(db));
+    // Seed only once. Rebuilding collections on reads would undo explicit removals.
+    const original=includeCollections(fromLegacy(await readLegacy(db)));
     await db.prepare('INSERT OR IGNORE INTO yingge_catalog(id,revision,body) VALUES(1,?,?)')
       .bind(version(),wrap('screen-catalog',original)).run();
     row=await query();
@@ -129,7 +131,7 @@ export async function saveCatalog(input:Record<string,unknown>){
     if(!item)throw Error();
     if(input.op==='refresh'&&item.kind==='subscription')rows=await expandSubscription(item,rows);
     else if(input.op==='enable'&&typeof input.enabled==='boolean')item.enabled=input.enabled;
-    else if(input.op==='remove'&&item.kind!=='collection'&&input.confirmed===true)rows=rows.filter(r=>r.id!==item.id&&r.parent!==item.id);
+    else if(input.op==='remove'&&input.confirmed===true)rows=rows.filter(r=>r.id!==item.id&&r.parent!==item.id);
     else throw Error();
   }
   const body=wrap('screen-catalog',rows);
