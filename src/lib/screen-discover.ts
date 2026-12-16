@@ -17,7 +17,7 @@ const schema='CREATE TABLE IF NOT EXISTS yingge_discovery (id TEXT PRIMARY KEY,e
 const safeText=(input:unknown,n:number)=>String(input??'').replace(/<[^>]*>/g,' ').replace(/(?:https?:\/\/|www\.)\S+/gi,'')
   .replace(/[\s\x00-\x1f]+/g,' ').trim().slice(0,n);
 
-async function cached<T>(key:string,read:()=>Promise<T[]>,ttl:number){
+async function cached<T>(key:string,read:()=>Promise<T[]>,ttl:number,emptyTtl=180000){
   const id=favoriteRef('discover-v1',key),now=Date.now(),db=await database(),ctx='discover:'+id;
   try{
     const hit=await db.prepare('SELECT body FROM yingge_discovery WHERE id=? AND expires>?').bind(id,now).first<{body:string}>();
@@ -28,7 +28,7 @@ async function cached<T>(key:string,read:()=>Promise<T[]>,ttl:number){
     const body=wrap(ctx,rows);
     if(body.length<92000){
       const updates=[db.prepare('INSERT OR REPLACE INTO yingge_discovery(id,expires,body) VALUES(?,?,?)')
-        .bind(id,now+(rows.length?ttl:180000),body),db.prepare('DELETE FROM yingge_discovery WHERE expires<=?').bind(now)];
+        .bind(id,now+(rows.length?ttl:emptyTtl),body),db.prepare('DELETE FROM yingge_discovery WHERE expires<=?').bind(now)];
       try{await db.batch(updates)}catch(error){
         if(/no such table/i.test(String(error)))await db.batch([db.prepare(schema),...updates]);
       }
@@ -82,7 +82,8 @@ export function catalogueCards(raw:Feed,source:Source,category?:Category,seed?:S
       if(!match.startsWith(expected)||/解说|花絮|预告|特辑|幕后|宣传片|速看/.test(title))continue;
       if(!genres.includes(seed.genre))genres.push(seed.genre);
     }
-    if(!genres.length)continue;
+    // General movie categories can lack genre tags. They are still valid on the unfiltered home page.
+    if(!genres.length&&(category||seed||!/电影|影片|片$|movie|film/i.test(type)))continue;
     rows.push({vod_id:id,vod_name:title,type_name:type,vod_pic:image,vod_year:year,vod_remarks:remarks,
       vod_content:safeText(item.vod_content,168),genres});
     if(rows.length===24)break;
@@ -98,6 +99,33 @@ async function feed(source:Source,signal:AbortSignal,params:Record<string,string
 function rotate<T>(list:T[],seed:number){
   const offset=seed%Math.max(1,list.length);
   return list.slice(offset).concat(list.slice(0,offset));
+}
+function cardsForSession(rows:Card[],source:Source,session:string){
+  const byId=new Map(rows.map(r=>[r.vod_id,r.genres]));
+  return parseFilms({list:rows},source,session).map(f=>({...f,genres:byId.get(f.id)}));
+}
+
+// Never put session tickets or playback URLs into the shared index. Read the
+// latest catalogue, then try movie categories if the first page is mostly TV.
+async function homeFeed(source:Source,session:string,signal:AbortSignal,offset:number){
+  const day=Math.floor((Date.now()+28800000)/86400000);
+  const rows=await cached(source.id+':home:v1',async()=>{
+    const read=async(category?:Category)=>{
+      const params:Record<string,string>={ac:'videolist',pg:'1'};
+      if(category)params.t=category.id;
+      const page=await feed(source,signal,params);
+      return catalogueCards(page,source,category);
+    };
+    const first=await read().catch(()=>[] as Card[]);
+    if(first.length>=12||signal.aborted)return first;
+    const list=await cached(source.id+':classes',async()=>categories(await feed(source,signal,{ac:'list',pg:'1'})),86400000).catch(()=>[]);
+    const choices=rotate(list.filter(c=>filmGenres(c.name).length||/电影|片$|movie|film/i.test(c.name)),day+offset*2);
+    const extra=await Promise.all(choices.slice(0,2).map(c=>read(c).catch(()=>[] as Card[])));
+    const unique=new Map<string,Card>();
+    for(const item of interleave([first,...extra]))if(!unique.has(item.vod_id))unique.set(item.vod_id,item);
+    return [...unique.values()].slice(0,24);
+  },20*60000,15000);
+  return rotate(cardsForSession(rows,source,session),day+offset*7);
 }
 async function fromProvider(source:Source,session:string,signal:AbortSignal,genres:Genre[],offset:number){
   const list=await cached(source.id+':classes',async()=>categories(await feed(source,signal,{ac:'list',pg:'1'})),86400000).catch(()=>[]);
@@ -125,8 +153,7 @@ async function fromProvider(source:Source,session:string,signal:AbortSignal,genr
       if(page.length||pg===1||signal.aborted)return page;
       return catalogueCards(await feed(source,signal,{...params,pg:'1'}),source,category);
     },12*3600000);
-    const byId=new Map(rows.map(r=>[r.vod_id,r.genres]));
-    return rotate(parseFilms({list:rows},source,session).map(f=>({...f,genres:byId.get(f.id)})),day+offset*7);
+    return rotate(cardsForSession(rows,source,session),day+offset*7);
   }).map(task=>task.catch(()=>[] as Film[])));
   return interleave(sections);
 }
@@ -139,10 +166,20 @@ function interleave(groups:Film[][]){
 export async function discover(session:string,genres:Genre[],requestSignal:AbortSignal){
   const sources=await catalog(),all=active(sources);
   const signal=AbortSignal.any([requestSignal,AbortSignal.timeout(4600)]);
-  const curated=interleave(all.filter(s=>s.kind==='collection').map(s=>builtins(s,session,'',undefined,true)));
-  if(!genres.length)return selectFilms(curated,[]);
+  const collections=()=>interleave(all.filter(s=>s.kind==='collection').map(s=>builtins(s,session,'',undefined,true)));
   const ranked=await prioritized(publicSources(sources));
-  const providers=ranked.filter(s=>s.kind==='cms').slice(0,3).map(s=>all.find(rule=>rule.id===s.id)!);
-  const results=await Promise.all(providers.map((source,i)=>fromProvider(source,session,signal,genres,i).catch(()=>[])));
-  return selectFilms(interleave([...results,curated]),genres);
+  const providers=ranked.filter(s=>s.kind==='cms').slice(0,6).map(s=>all.find(rule=>rule.id===s.id)!);
+  if(!genres.length){
+    const direct=all.filter(s=>s.kind==='film').flatMap(s=>builtins(s,session,'',undefined,true));
+    for(let start=0;start<providers.length&&!signal.aborted;start+=3){
+      const batchSignal=providers.length>3?AbortSignal.any([signal,AbortSignal.timeout(2200)]):signal;
+      const groups=await Promise.all(providers.slice(start,start+3).map((s,i)=>homeFeed(s,session,batchSignal,start+i).catch(()=>[] as Film[])));
+      const films=selectFilms(interleave(groups),[]);
+      if(films.length)return selectFilms([...films,...direct],[]);
+    }
+    const films=selectFilms(direct,[]);
+    return films.length?films:selectFilms(collections(),[]);
+  }
+  const results=await Promise.all(providers.slice(0,3).map((source,i)=>fromProvider(source,session,signal,genres,i).catch(()=>[])));
+  return selectFilms(interleave([...results,collections()]),genres);
 }

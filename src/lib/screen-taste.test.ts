@@ -6,7 +6,7 @@ import {validateEntry} from './screen-member';
 import {active,includeCollections,type Source} from './screen-catalog';
 import {filmGenres,movieType,orderedFilms,selectFilms,tastes,type Genre} from './screen-taste';
 import {parsePicks} from './screen-recommend';
-import {fetchFilms,parseFilms} from './screen-search';
+import {builtins,fetchFilms,parseFilms} from './screen-search';
 import {openTicket} from './screen-network';
 import {probeId,technical} from './screen-probes';
 
@@ -35,6 +35,14 @@ describe('taste discovery',()=>{
       {...row,vod_remarks:'更新至04集'}]},cms,{id:'1',name:'科幻片'});
     expect(cards).toHaveLength(1);expect(cards[0]).toMatchObject({genres:['科幻','悬疑'],vod_name:'标题'});
     expect(JSON.stringify(cards)).not.toMatch(/secret|private|token|<br>/);
+  });
+  it('admits generic movies on the home page and never ships direct URLs or playback tickets there',()=>{
+    const row={vod_id:44,vod_name:'示例',type_name:'电影',vod_pic:'https://example.com/c.png'};
+    const cards=catalogueCards({list:[row,{...row,type_name:'电视剧'},{...row,vod_pic:''}]},cms);
+    expect(cards).toHaveLength(1);expect(cards[0].genres).toEqual([]);
+    const direct=builtins({...cms,kind:'film'},'session','',undefined,true);
+    expect(direct).toHaveLength(1);expect(direct[0].lines).toBeUndefined();
+    expect(JSON.stringify(direct)).not.toContain(cms.url);
   });
   it('fills missing categories only with verified title matches and real art from an enabled source',()=>{
     const base={type_name:'科幻片',vod_pic:'https://example.com/poster.jpg',vod_year:2001};

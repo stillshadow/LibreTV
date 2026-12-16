@@ -102,7 +102,7 @@ export async function POST(req: Request) {
       if (!next) return conflict();
       access = next;
     }
-    const [sources,ai,counts]=await Promise.all([catalog().then(adminSources),cinemaStatus().catch(()=>null),memberCounts().catch(()=>null)]);
+    const [sources,ai,counts]=await Promise.all([catalog().then(adminSources),cinemaStatus(true).catch(()=>null),memberCounts().catch(()=>null)]);
     return json({version:process.env.APP_VERSION || 'dev',revision:access.revision,changed:access.changed,
       devices:primary?{primary,...registry}:{primary},protected:hasPassword(access),pan:false,search:sources.active>0,sources,ai,counts});
   } catch { return json({error:'访问设置暂时不可用'},503); }

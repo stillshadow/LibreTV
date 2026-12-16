@@ -3,14 +3,15 @@ import {recheckSession} from '@/components/auth';
 import {cleanTitle,type Film,type Line,type Option,type Sample,type Entry,type View} from './screen';
 
 export async function screen<T>(input:Record<string,unknown>,signal?:AbortSignal):Promise<T>{
+  const timeout=input.action==='curate'?30000:14000;
   const response=await fetch('/api/screen',{method:'POST',cache:'no-store',credentials:'same-origin',
     headers:{'Content-Type':'application/json'},body:JSON.stringify(input),keepalive:input.action==='write',
-    signal:signal?AbortSignal.any([signal,AbortSignal.timeout(14000)]):AbortSignal.timeout(14000)});
+    signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout)});
   if(response.status===401)recheckSession();
   const data=await response.json();
   if(!response.ok){
     if(response.status===409&&!Object.hasOwn(data,'entry'))recheckSession();
-    throw Object.assign(Error(data.error||'网络请求未完成'),{status:response.status,entry:data.entry});
+    throw Object.assign(Error(data.error||'网络请求未完成'),{status:response.status,entry:data.entry,issue:data.issue});
   }
   return data;
 }

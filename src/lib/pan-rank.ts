@@ -4,7 +4,7 @@ import {wrap,unwrap} from './pan-seal';
 import type {PanShare} from './pan-model';
 import {PanUpstreamError} from './pan-upstream';
 
-import {assist,clean,modelObject,today,type RankSettings as Settings} from './pan-ai';
+import {assist,clean,lastCinemaRequest,modelObject,today,type RankSettings as Settings} from './pan-ai';
 import type {SearchAdvice} from './pan-suggestions';
 
 type Ticket={revision:string;expires:number;query:string;titles:string[];automatic?:boolean};
@@ -35,10 +35,12 @@ export async function rankStatus(){
   return {revision:row.revision,enabled:!!row.secret,automatic,organize,limit:row.cap,used:row.day===today()?row.used:0};
 }
 // Legacy search/directory keys stay dormant until a signed, explicit opt-in.
-export async function cinemaStatus(){
+export async function cinemaStatus(diagnostics=false){
   const row=await settings();
   const configured=!!row.secret,cinema=configured&&options(row).cinema===true;
-  return {revision:row.revision,configured,cinema,enabled:cinema,limit:row.cap,used:row.day===today()?row.used:0};
+  const lastRequest=diagnostics&&cinema?await lastCinemaRequest(row.revision).catch(()=>undefined):undefined;
+  return {revision:row.revision,configured,cinema,enabled:cinema,limit:row.cap,used:row.day===today()?row.used:0,
+    ...(lastRequest?{lastRequest}:{})};
 }
 export function validRankChange(input:Record<string,unknown>){
   return typeof input.aiRevision==='string'&&/^(initial|[a-f0-9]{32})$/.test(input.aiRevision)&&

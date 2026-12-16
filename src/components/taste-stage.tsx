@@ -26,6 +26,14 @@ const iconPaths:Record<Genre,string>={
   纪录:'M3 6h12v12H3zM15 10l6-4v12l-6-4Z',
   经典:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l4 2M6 4 4 6'
 };
+function fallbackNote(error:unknown){
+  const issue=error instanceof Error&&'issue' in error?error.issue:undefined;
+  if(issue==='timeout'||error instanceof Error&&error.name==='TimeoutError')return 'AI 选片超时';
+  if(issue==='busy')return 'AI 繁忙，请稍后重试';
+  if(issue==='network'||error instanceof TypeError)return 'AI 连接失败';
+  if(issue==='limit')return '今日 AI 次数已用完';
+  return 'AI 暂不可用';
+}
 function Glyph({name}:{name:Genre}){
   return <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d={iconPaths[name]}/></svg>;
@@ -42,6 +50,7 @@ function StageImage({film}:{film:Film}){
 export function TasteStage({visible,viewer,ai,preferences,items,sources,write,watch,favorite,openSearch}:Props){
   const likes=savedTastes(preferences),filter=likes.join(',');
   const identity=JSON.stringify([viewer,sources.map(s=>s.id),ai,filter]);
+  const [failure,setFailure]=useState('');
   const [phase,setPhase]=useState<Phase>('loading'),[paused,pause]=useState(false);
   const [snapshot,setSnapshot]=useState<Snapshot>(),[hovered,choose]=useState('');
   const [offset,rotate]=useState(0),[slots,setSlots]=useState(12),[retry,request]=useState(0);
@@ -89,7 +98,9 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
         try{
           const {picks}=await screen<{picks:PickReason[]}>({action:'curate',viewer,ticket:result.ticket},signal);
           if(!signal.aborted){save({...result,picks,ticket:undefined});setPhase('ready')}
-        }catch{if(!signal.aborted)setPhase('fallback')}
+        }catch(error){
+          if(!signal.aborted){setFailure(fallbackNote(error));setPhase('fallback')}
+        }
       }catch{if(!signal.aborted)setPhase('error')}
     };
     // Coalesce quick taps so an intermediate combination doesn't trigger
@@ -108,7 +119,7 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
   const loading=phase==='loading'||!current&&phase!=='error';
   const note=phase==='error'?'片库连接中断':loading?'正在匹配片库…':phase==='thinking'?'DeepSeek 正在选片…':
     current?.picks?.length?'DeepSeek 精选':current?.limited?'今日 AI 次数已用完 · 按类型匹配':
-    phase==='fallback'?'AI 暂不可用 · 按类型匹配':likes.length?'按类型匹配':'从下方选择喜欢的类型';
+    phase==='fallback'?failure+' · 按类型匹配':likes.length?'按类型匹配':'从下方选择喜欢的类型';
   function change(list:Genre[]){
     const value=genres.filter(g=>list.includes(g)).join(',');
     userAction.current=value;choose('');rotate(0);
@@ -127,7 +138,8 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
         <p role="status" className="tasteState" data-busy={loading||phase==='thinking'}>
           <span aria-hidden="true"/>{note}
           {phase==='error'?<button onClick={again}>重试</button>:
-            !loading&&phase!=='thinking'&&ai&&current?.ticket&&<button onClick={again}>{phase==='fallback'?'重试 AI 选片':'AI 选片'}</button>}
+            !loading&&!all.length&&sources.length>0?<button onClick={again}>重新加载</button>:
+            !loading&&phase!=='thinking'&&!(phase==='fallback'&&failure==='今日 AI 次数已用完')&&ai&&current?.ticket&&<button onClick={again}>{phase==='fallback'?'重试 AI 选片':'AI 选片'}</button>}
         </p>
       </div>
       <div className="tasteTools">
@@ -164,8 +176,8 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
       </div>)}
       {!batch.length&&(loading?Array.from({length:slots},(_,i)=><div className="floatGhost" aria-hidden="true" key={i}/>):
         <div className="tasteEmpty">
-          <strong>{phase==='error'?'暂时无法连接片库':likes.length?'这组偏好暂时没有匹配影片':'暂时没有开放影片'}</strong>
-          <p>{sources.length?'换个类型试试，也可以直接搜索片名。':'请联系站长启用片源。'}</p>
+          <strong>{phase==='error'?'暂时无法连接片库':likes.length?'这组偏好暂时没有匹配影片':sources.length?'片源暂未返回电影':'还没有启用片源'}</strong>
+          <p>{sources.length?(likes.length?'换个类型试试，也可以直接搜索片名。':'可以选择下方类型，或直接搜索片名。'):'请联系站长启用片源。'}</p>
           {!!sources.length&&<button onClick={openSearch}>搜索影片</button>}
         </div>)}
     </div>

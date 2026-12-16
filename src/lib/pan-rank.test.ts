@@ -6,7 +6,8 @@ import {annotateListing,organize,parseDirectory} from './pan-directory';
 import {adviceMap,directorySample} from './pan-suggestions';
 import {episodes} from './pan-episodes';
 import type {PanFile} from './pan-model';
-import {configureRank,rankStatus,parseOrder,refine,rankTicket,validRankChange} from './pan-rank';
+import {assist,publicCinemaIssue} from './pan-ai';
+import {configureRank,cinemaStatus,rankStatus,parseOrder,refine,rankTicket,validRankChange} from './pan-rank';
 vi.mock('@opennextjs/cloudflare',()=>({getCloudflareContext:vi.fn()}));
 
 let db:DatabaseSync;
@@ -169,4 +170,37 @@ it('skips unambiguous shows and never trusts model-generated episode numbers',()
   const number=(i:number)=>rows.find(row=>row.file===sample[i])?.part?.number;
   expect([0,1,2,3,4].map(number)).toEqual([7,8,undefined,9,undefined]);
   expect(episodes(sample,false,'',true,hints).every(r=>!r.part)).toBe(true);
+});
+
+it('stores only the latest safe cinema diagnostic for the active configuration',async()=>{
+  await configureRank({...change,cinema:true,limit:20});
+  const {revision}=await cinemaStatus();
+  const config={revision,cap:20,used:0,day:'',secret:''};
+  const attempt=(n:number)=>assist({kind:'cinema',account:'test',config,automatic:false,key:change.key,
+    payload:{n},prompt:'test',parse:()=>{throw Error('private data')}});
+  const cases=[
+    [401,'auth'],[402,'balance'],[403,'denied'],[422,'request'],[429,'rate'],[500,'service'],[504,'timeout']
+  ] as const;
+  for(const [status,code] of cases){
+    mock.mockResolvedValueOnce(new Response('private data',{status}));
+    await expect(attempt(status)).rejects.toThrow();
+    const report=await cinemaStatus(true);
+    expect(report.lastRequest).toMatchObject({code,status});
+    expect(JSON.stringify(report)).not.toContain('private data');
+    expect((await cinemaStatus()).lastRequest).toBeUndefined();
+  }
+  mock.mockRejectedValueOnce(new DOMException('private data','TimeoutError'));
+  expect(await attempt(1).catch(publicCinemaIssue)).toBe('timeout');
+  expect((await cinemaStatus(true)).lastRequest?.code).toBe('timeout');
+  expect(await attempt(1).catch(publicCinemaIssue)).toBe('busy');
+  expect(mock).toHaveBeenCalledTimes(cases.length+1);
+  mock.mockResolvedValueOnce(Response.json({choices:[{finish_reason:'length'}]}));
+  await expect(attempt(2)).rejects.toThrow();
+  expect((await cinemaStatus(true)).lastRequest?.code).toBe('truncated');
+  mock.mockResolvedValueOnce(new Response('not json'));
+  await expect(attempt(3)).rejects.toThrow();
+  expect((await cinemaStatus(true)).lastRequest?.code).toBe('format');
+  expect(JSON.stringify(db.prepare('SELECT * FROM yingge_cinema_result').all())).not.toContain(change.key);
+  expect(await configureRank({...change,cinema:true,aiRevision:revision})).toBe(true);
+  expect((await cinemaStatus(true)).lastRequest).toBeUndefined();
 });

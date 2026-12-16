@@ -46,7 +46,7 @@ export function builtins(source:Source,session:string,q:string,id?:string,metada
     const title=source.name,type='电影',year='';
     if(q&&!cleanTitle(title).includes(cleanTitle(q))||id&&id!==source.id)return [];
     return [{title,type,year,key:filmKey(title,year,type),id:source.id,source:source.id,
-      lines:extractLines('正片$'+source.url,'直连',source,session)}];
+      ...(metadataOnly?{}:{lines:extractLines('正片$'+source.url,'直连',source,session)})}];
   }
   const titles=source.id===collections[1].id?classics.map(m=>({...m,image:m.poster||m.id+'.jpg',links:()=>classicLines(m)})):
     source.id===collections[2].id?sky.map(m=>({...m,type:'纪录短片',tags:'天文 纪实',image:m.id+'.jpg',links:()=>skyLines(m.code)})):

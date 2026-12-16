@@ -3,6 +3,7 @@ import {json,siteSession,currentMember,entries,writeEntry,sameSite,memberAction}
 import {fetchFilms,validID} from '@/lib/screen-search';
 import {openTicket} from '@/lib/screen-network';
 import {attachSamples,measured} from '@/lib/screen-probes';
+import {publicCinemaIssue} from '@/lib/pan-ai';
 import {cinemaStatus} from '@/lib/pan-rank';
 import {tastes} from '@/lib/screen-taste';
 import {discover} from '@/lib/screen-discover';
@@ -42,7 +43,7 @@ export async function POST(req:Request){
     }
     if(action==='curate'){
       try{return json({picks:await curate(session,member.id,ticket)})}
-      catch{return json({error:'本次 AI 选片不可用，保留类型匹配结果'},422)}
+      catch(error){return json({error:'本次 AI 选片不可用，保留类型匹配结果',issue:publicCinemaIssue(error)},422)}
     }
     if(action==='measure'&&typeof ticket==='string'){
       let permit;
