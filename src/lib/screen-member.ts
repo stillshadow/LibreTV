@@ -25,12 +25,14 @@ export function sameSite(req:Request){
   return (!origin||origin===new URL(req.url).origin)&&req.headers.get('sec-fetch-site')!=='cross-site'
     &&req.headers.get('content-type')?.split(';')[0]==='application/json';
 }
-type Profile={id:string;name:string};
+type Profile={id:string;name:string;resolved315?:boolean};
 const digest=(key:string)=>crypto.createHmac('sha256',process.env.PROXY_SECRET!).update('profile:'+key).digest('hex');
 export function currentMember(req:Request,session:string):Member{
   try{
-    const {id,name}=unwrap<Profile>('viewer:'+session,cookie(req,profileCookie));
-    if(/^[a-f0-9]{32}$/.test(id))return {id,name,guest:false};
+    const {id,name,resolved315}=unwrap<Profile>('viewer:'+session,cookie(req,profileCookie));
+    // Only the selected profile must resolve its name again on devices holding pre-merge cookies.
+    if(/^[a-f0-9]{32}$/.test(id) && (resolved315 || !approvedLegacyName(req,name)))
+      return {id,name,guest:false};
   }catch{/* No member credential for this site login. */}
   return {id:digest(session).slice(0,32),name:'访客',guest:true};
 }
@@ -56,14 +58,72 @@ export async function memberAction(req:Request,session:string,member:Member|null
     }else await create.run();
     matches=(await find()).results;
   }
+  if(matches.length>1 && approvedLegacyName(req,name)){
+    await mergeLegacyProfiles(db,name);
+    matches=(await find()).results;
+  }
   if(matches.length!==1)return json({error:'旧用户重名，请换一个用户名。原有记录仍保留在原设备的用户下。'},422);
   const res=json({ok:true});
   const secure=process.env.COOKIE_SECURE==='true'||new URL(req.url).protocol==='https:';
-  res.cookies.set(profileCookie,wrap('viewer:'+session,matches[0]),{httpOnly:true,secure,path:'/',sameSite:'strict',maxAge:90*86400});
+  const profile=approvedLegacyName(req,name)?{...matches[0],resolved315:true}:matches[0];
+  res.cookies.set(profileCookie,wrap('viewer:'+session,profile),{httpOnly:true,secure,path:'/',sameSite:'strict',maxAge:90*86400});
   return res;
 }
 type DB=Awaited<ReturnType<typeof database>>;
 const ensureEntries=(db:DB)=>db.prepare('CREATE TABLE IF NOT EXISTS yingge_entries(viewer TEXT NOT NULL,k TEXT NOT NULL,v TEXT,rev INTEGER NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(viewer,k))').run();
+// One approved legacy name on this deployment only. Other collisions still return 422.
+function approvedLegacyName(req:Request,name:string){
+  return new URL(req.url).origin==='https://tv.stillshadow.com' &&
+    crypto.createHash('sha256').update(name).digest('hex')===
+      '3b5d2c4c63b3d185d4aa5d21c0ab2731d201a59c1755025f0a44f88d0cde5184';
+}
+
+async function mergeLegacyProfiles(db:DB,name:string){
+  await ensureEntries(db);
+  const run=crypto.randomBytes(16).toString('hex');
+  // A second concurrent login finds only one active member in its batch and does nothing.
+  // Snapshot all keys (including deletions) inside D1. Member IDs and proofs stay intact.
+  const winners=`WITH ranked AS (
+    SELECT kept,k,v,updated,MAX(rev) OVER(PARTITION BY k)+1 AS newrev,
+      ROW_NUMBER() OVER(PARTITION BY k ORDER BY (v IS NOT NULL) DESC,updated DESC,
+        (viewer=kept) DESC,rev DESC,viewer) AS pos
+    FROM yingge_merge_backup_315 WHERE batch_id=? AND (k GLOB 'play:*' OR k GLOB 'fav:*')
+  ), chosen AS (SELECT kept,k,v,updated,newrev FROM ranked WHERE pos=1 AND v IS NOT NULL)`;
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS yingge_merge_backup_315 (
+      batch_id TEXT NOT NULL, name TEXT NOT NULL, viewer TEXT NOT NULL, kept TEXT NOT NULL,
+      k TEXT NOT NULL, v TEXT, rev INTEGER, updated INTEGER, PRIMARY KEY(viewer,k),
+      CHECK(v IS NULL OR json_valid(v)))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS yingge_merge_check_315 (
+      batch_id TEXT PRIMARY KEY, ok INTEGER NOT NULL CHECK(ok=1))`),
+    db.prepare(`WITH members AS (SELECT id,name FROM yingge_members WHERE name=?),
+      snapshot AS (SELECT m.id,m.name,e.k,e.v,e.rev,e.updated FROM members m
+        LEFT JOIN yingge_entries e ON e.viewer=m.id),
+      main AS (SELECT id FROM snapshot ORDER BY (k GLOB 'play:*' AND v IS NOT NULL) DESC,
+        (v IS NOT NULL) DESC,updated DESC,id LIMIT 1)
+      INSERT INTO yingge_merge_backup_315(batch_id,name,viewer,kept,k,v,rev,updated)
+      SELECT ?,name,id,(SELECT id FROM main),COALESCE(k,''),v,rev,updated FROM snapshot
+      WHERE (SELECT COUNT(*) FROM members)>1`).bind(name,run),
+    db.prepare(`${winners}
+      INSERT INTO yingge_entries(viewer,k,v,rev,updated)
+      SELECT kept,k,v,newrev,updated FROM chosen WHERE 1
+      ON CONFLICT(viewer,k) DO UPDATE SET v=excluded.v,rev=excluded.rev,updated=excluded.updated`).bind(run),
+    // Archived names are longer than the maximum accepted username. No source rows are deleted.
+    db.prepare(`UPDATE yingge_members SET name='archived:'||id WHERE name=? AND id IN
+      (SELECT viewer FROM yingge_merge_backup_315 WHERE batch_id=? AND viewer<>kept)`).bind(name,run),
+    // A failed verification aborts the entire batch, including the archive step.
+    db.prepare(`${winners}
+      INSERT INTO yingge_merge_check_315(batch_id,ok)
+      SELECT ?, (SELECT COUNT(*) FROM yingge_members WHERE name=?)=1
+        AND EXISTS (SELECT 1 FROM yingge_merge_backup_315 b JOIN yingge_members m ON m.id=b.kept
+          WHERE b.batch_id=? AND m.name=b.name)
+        AND NOT EXISTS (SELECT kept,k,v,updated,newrev FROM chosen
+          EXCEPT SELECT viewer,k,v,updated,rev FROM yingge_entries
+          WHERE viewer=(SELECT kept FROM yingge_merge_backup_315 WHERE batch_id=? LIMIT 1))
+      WHERE EXISTS (SELECT 1 FROM yingge_merge_backup_315 WHERE batch_id=?)`).bind(run,run,name,run,run,run)
+  ]);
+}
+
 type Row={k:string;v:string|null;rev:number;updated:number};
 const entry=(row:Row):Entry=>({key:row.k,value:row.v?JSON.parse(row.v):null,rev:row.rev,updated:row.updated});
 const small=(v:unknown,n:number)=>typeof v==='string'&&v.length<=n;
@@ -121,8 +181,10 @@ export async function writeEntry(viewer:string,input:Record<string,unknown>){
 }
 export async function memberCounts(){
   const db=await database();
-  await ensureEntries(db);
-  return db.prepare("SELECT COUNT(DISTINCT viewer) AS accounts,COUNT(*) AS records FROM yingge_entries WHERE v IS NOT NULL AND k LIKE 'play:%'")
+  await Promise.all([ensureEntries(db),ensureMembers(db)]);
+  return db.prepare(`SELECT COUNT(DISTINCT e.viewer) AS accounts,COUNT(*) AS records
+    FROM yingge_entries e LEFT JOIN yingge_members m ON m.id=e.viewer
+    WHERE e.v IS NOT NULL AND e.k LIKE 'play:%' AND (m.name IS NULL OR m.name<>('archived:'||e.viewer))`)
     .first<{accounts:number;records:number}>();
 }
 
@@ -132,6 +194,7 @@ export async function watchHistory(before?:{updated:number;row:number}){
   const page=await db.prepare(`SELECT e.rowid AS row,e.updated,e.v, m.name,substr(e.viewer,1,6) AS guest
     FROM yingge_entries e LEFT JOIN yingge_members m ON m.id=e.viewer
     WHERE e.v IS NOT NULL AND e.k LIKE 'play:%' AND (e.updated,e.rowid)<(?,?)
+      AND (m.name IS NULL OR m.name<>('archived:'||e.viewer))
     ORDER BY e.updated DESC,e.rowid DESC LIMIT 31`)
     .bind(before?.updated??Number.MAX_SAFE_INTEGER,before?.row??Number.MAX_SAFE_INTEGER)
     .all<{row:number;updated:number;v:string;name:string|null;guest:string}>();
