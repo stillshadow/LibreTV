@@ -3,7 +3,7 @@ import {useEffect,useRef,useState,type CSSProperties} from 'react';
 import {PictureCredits} from './film-credit';
 import {Icon} from './icon';
 import {screen,type Write} from '@/lib/screen-client';
-import {genres,orderedFilms,savedTastes,selectFilms,tasteLimit,type Discovery,type Genre,type PickReason} from '@/lib/screen-taste';
+import {genres,nextBatch,orderedFilms,posterDeck,savedTastes,selectFilms,tasteLimit,type Discovery,type Genre,type PickReason} from '@/lib/screen-taste';
 import type {CatalogItem,Entry,Film} from '@/lib/screen';
 
 type Props={
@@ -11,7 +11,7 @@ type Props={
   sources:CatalogItem[];write:Write;watch:(film:Film)=>void;favorite:(film:Film)=>void;openSearch:()=>void;
 };
 type Phase='loading'|'ready'|'thinking'|'fallback'|'error';
-type Snapshot=Discovery&{key:string;expires:number};
+type Snapshot=Discovery&ReturnType<typeof posterDeck>&{key:string;expires:number};
 const iconPaths:Record<Genre,string>={
   科幻:'M13 6a6 6 0 1 0 5 6 6 6 0 0 0-5-6ZM6 11C-3 18 2 22 14 15S25 3 17 7M5 3v4M3 5h4',
   悬疑:'M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0ZM14.5 14.5 21 21M8.4 8a2 2 0 1 1 3.1 2.3l-1 1M10.5 13h.01',
@@ -30,7 +30,9 @@ function fallbackNote(error:unknown){
   const issue=error instanceof Error&&'issue' in error?error.issue:undefined;
   if(issue==='timeout'||error instanceof Error&&error.name==='TimeoutError')return 'AI 选片超时';
   if(issue==='busy')return 'AI 繁忙，请稍后重试';
-  if(issue==='network'||error instanceof TypeError)return 'AI 连接失败';
+  if(issue==='service')return 'DeepSeek 服务异常';
+  if(issue==='network')return '小站未能连接 DeepSeek';
+  if(error instanceof TypeError)return '设备未能连接小站';
   if(issue==='limit')return '今日 AI 次数已用完';
   return 'AI 暂不可用';
 }
@@ -53,7 +55,7 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
   const [failure,setFailure]=useState('');
   const [phase,setPhase]=useState<Phase>('loading'),[paused,pause]=useState(false);
   const [snapshot,setSnapshot]=useState<Snapshot>(),[hovered,choose]=useState('');
-  const [offset,rotate]=useState(0),[slots,setSlots]=useState(12),[retry,request]=useState(0);
+  const [slots,setSlots]=useState(12),[retry,request]=useState(0);
   const userAction=useRef(''),cache=useRef(new Map<string,Snapshot>()),touch=useRef(false);
   const wall=useRef<HTMLDivElement>(null),intent=useRef<ReturnType<typeof setTimeout>|null>(null);
   function cancelHover(){
@@ -66,7 +68,7 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
     // silently switch the film that those controls apply to.
     intent.current=setTimeout(()=>{choose(key);intent.current=null},105);
   }
-  useEffect(()=>cancelHover,[identity,visible,offset]);
+  useEffect(()=>cancelHover,[identity,visible,snapshot]);
   useEffect(()=>{
     const resize=()=>setSlots(window.innerWidth<=620?6:window.innerWidth<=960?8:12);
     resize();window.addEventListener('resize',resize);
@@ -83,7 +85,7 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
       setSnapshot(reused);setPhase('ready');
     }else setPhase('loading');
     const save=(data:Discovery)=>{
-      const next={...data,key:identity,expires:Date.now()+240000};
+      const next={...data,...posterDeck(data.films,data.picks),key:identity,expires:Date.now()+240000};
       if(cache.current.size>=8)cache.current.delete(cache.current.keys().next().value!);
       cache.current.set(identity,next);setSnapshot(next);
     };
@@ -110,27 +112,30 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
   },[identity,filter,visible,viewer,ai,retry]);
   const current=snapshot?.key===identity?snapshot:undefined;
   const matches=current?.films||selectFilms(snapshot?.films.filter(f=>sources.some(s=>s.id===f.source))||[],likes);
-  const all=orderedFilms(matches,current?.picks);
-  const batch=Array.from({length:Math.min(slots,all.length)},(_,i)=>all[(i+offset)%all.length]);
+  const all=current?.deck||orderedFilms(matches);
+  const offset=Math.min(current?.offset||0,Math.max(0,all.length-slots));
+  const batch=all.slice(offset,offset+slots);
   const entry=batch.find(row=>row.film.key===hovered)||batch[0];
   const film=entry?.film;
   const liked=!!film&&items.has('fav:'+film.key);
   const playing=!!film&&items.has('play:'+film.key);
   const loading=phase==='loading'||!current&&phase!=='error';
   const note=phase==='error'?'片库连接中断':loading?'正在匹配片库…':phase==='thinking'?'DeepSeek 正在选片…':
-    current?.picks?.length?'DeepSeek 精选':current?.limited?'今日 AI 次数已用完 · 按类型匹配':
+    current?.picks?.length?'DeepSeek 精选 · 随机搭配':current?.limited?'今日 AI 次数已用完 · 按类型匹配':
     phase==='fallback'?failure+' · 按类型匹配':likes.length?'按类型匹配':'从下方选择喜欢的类型';
   function change(list:Genre[]){
     const value=genres.filter(g=>list.includes(g)).join(',');
-    userAction.current=value;choose('');rotate(0);
+    userAction.current=value;choose('');
     write('tastes',value||null);
   }
   function again(){
     cache.current.delete(identity);userAction.current=filter;request(n=>n+1);
   }
   function shuffle(){
-    if(all.length<=1)return;
-    rotate(n=>(n+(all.length>slots?slots:Math.max(1,Math.floor(slots/3))))%all.length);choose('');
+    if(!current||all.length<=slots)return;
+    const next={...current,...nextBatch({deck:all,offset},slots)};
+    cache.current.set(identity,next);
+    setSnapshot(next);choose('');
   }
   return <div hidden={!visible}><section className="taste" aria-labelledby="tasteTitle" data-still={paused}>
     <div className="tasteHead">
@@ -143,7 +148,7 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
         </p>
       </div>
       <div className="tasteTools">
-        {all.length>slots&&<button onClick={shuffle}><Icon name="refresh" className="w-4 h-4"/>换一批</button>}
+        {current&&all.length>slots&&<button onClick={shuffle}><Icon name="refresh" className="w-4 h-4"/>换一批</button>}
         <button className="motion" onClick={()=>pause(!paused)} aria-pressed={paused}
           title={paused?'恢复海报浮动':'暂停海报浮动'} aria-label={paused?'恢复海报浮动':'暂停海报浮动'}>
           <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">

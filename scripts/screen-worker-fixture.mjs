@@ -9,7 +9,10 @@ globalThis.fetch=async(input,init)=>{
   const h=new Headers(init?.headers||input.headers);
   if(url.href==='https://token.actions.githubusercontent.com/.well-known/jwks')return Response.json({keys:[testJwk]});
   if(url.href==='https://api.deepseek.com/chat/completions'){
-    const body=JSON.parse(init?.body||await input.text());
+    // Exercise workerd's real Request validation even though the response is stubbed.
+    const request=new Request(input,init);
+    if(request.redirect!=='manual')throw Error('Unsafe AI redirect mode');
+    const body=await request.json();
     const data=JSON.parse(body.messages[1].content);
     if(h.get('authorization')!=='Bearer sk-'+'z'.repeat(32)||h.has('cookie')||body.model!=='deepseek-flash'||
       body.response_format?.type!=='json_object'||body.thinking?.type!=='disabled'||

@@ -4,7 +4,7 @@ import {filmKey,tier,type Film} from './screen';
 import {catalogueCards,categories} from './screen-discover';
 import {validateEntry} from './screen-member';
 import {active,includeCollections,type Source} from './screen-catalog';
-import {filmGenres,movieType,orderedFilms,selectFilms,tastes,type Genre} from './screen-taste';
+import {filmGenres,movieType,nextBatch,orderedFilms,posterDeck,selectFilms,tastes,type Genre} from './screen-taste';
 import {parsePicks} from './screen-recommend';
 import {builtins,fetchFilms,parseFilms} from './screen-search';
 import {openTicket} from './screen-network';
@@ -59,6 +59,29 @@ describe('taste discovery',()=>{
     expect(chosen.map(f=>f.title)).toEqual(['c','b','a']);
     expect(orderedFilms(chosen,[{id:2,reason:'适合约会'}]).map(r=>r.film.title)).toEqual(['a','c','b']);
     expect(selectFilms(films,['喜剧'])).toHaveLength(0);
+  });
+  it('shuffles presentation without moving movie indices or detaching reasons',()=>{
+    const films=Array.from({length:30},(_,i)=>film('movie'+i,['科幻']));
+    const picks=films.slice(0,12).map((f,id)=>({id,reason:f.title}));
+    const {deck}=posterDeck(films,picks,()=>0);
+    expect(deck.slice(0,12).filter(row=>row.reason)).toHaveLength(8);
+    expect(deck.filter(row=>row.reason).every(row=>row.reason===row.film.title)).toBe(true);
+    expect(posterDeck(films,[],()=>0).deck[0].film).toBe(films[1]);
+    expect(films[0].title).toBe('movie0');
+    expect(new Set(deck.map(row=>row.film)).size).toBe(30);
+  });
+  it('finishes the pool before repeats and minimizes overlap on every screen size',()=>{
+    for(const slots of [6,8,12])for(const n of [slots+1,2*slots,30]){
+      let state={deck:Array.from({length:n},(_,i)=>i),offset:0};
+      const seen:number[]=[];
+      for(let page=0;page<8;page++){
+        const batch=state.deck.slice(state.offset,state.offset+slots);
+        expect(new Set([...seen.slice(-slots),...batch]).size).toBe(page?Math.min(2*slots,n):slots);
+        seen.push(...batch);
+        state=nextBatch(state,slots,()=>0.41);
+      }
+      expect(new Set(seen.slice(0,n)).size).toBe(n);
+    }
   });
   it('uses model indexes only once, never renders arbitrary model links or hallucinates a movie',()=>{
     const response=(picks:unknown)=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify({picks})}}]});

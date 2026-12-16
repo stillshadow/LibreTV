@@ -51,7 +51,7 @@ it('accepts only that account’s search, sends sanitized titles and atomically 
   expect(mock).toHaveBeenCalledTimes(1);
   const [url,opts]=mock.mock.calls[0];
   expect(url).toBe('https://api.deepseek.com/chat/completions');
-  expect(opts.redirect).toBe('error');
+  expect(opts.redirect).toBe('manual');
   expect(opts.body).not.toMatch(/8888|abcd|private|xy99|pan\.baidu|sk-|example/);
   expect(opts.body).toContain('剧名');
   expect((await rankStatus()).used).toBe(1);
@@ -183,7 +183,8 @@ it('stores only the latest safe cinema diagnostic for the active configuration',
   ] as const;
   for(const [status,code] of cases){
     mock.mockResolvedValueOnce(new Response('private data',{status}));
-    await expect(attempt(status)).rejects.toThrow();
+    const issue=await attempt(status).catch(publicCinemaIssue);
+    expect(issue).toBe(status===500?'service':status===504?'timeout':status===429?'busy':'unavailable');
     const report=await cinemaStatus(true);
     expect(report.lastRequest).toMatchObject({code,status});
     expect(JSON.stringify(report)).not.toContain('private data');
@@ -194,6 +195,11 @@ it('stores only the latest safe cinema diagnostic for the active configuration',
   expect((await cinemaStatus(true)).lastRequest?.code).toBe('timeout');
   expect(await attempt(1).catch(publicCinemaIssue)).toBe('busy');
   expect(mock).toHaveBeenCalledTimes(cases.length+1);
+  mock.mockResolvedValueOnce(Response.redirect('https://example.org/',307));
+  expect(await attempt(307).catch(publicCinemaIssue)).toBe('unavailable');
+  expect((await cinemaStatus(true)).lastRequest?.code).toBe('request');
+  mock.mockRejectedValueOnce(new TypeError('private data'));
+  expect(await attempt(4).catch(publicCinemaIssue)).toBe('network');
   mock.mockResolvedValueOnce(Response.json({choices:[{finish_reason:'length'}]}));
   await expect(attempt(2)).rejects.toThrow();
   expect((await cinemaStatus(true)).lastRequest?.code).toBe('truncated');

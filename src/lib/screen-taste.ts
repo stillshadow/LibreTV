@@ -55,3 +55,38 @@ export function orderedFilms(films:Film[],picks:PickReason[]=[]){
   return [...order.keys(),...films.map((_,id)=>id).filter(id=>!order.has(id))]
     .filter(id=>!!films[id]).map(id=>({film:films[id],reason:order.get(id)}));
 }
+
+export function shuffled<T>(rows:readonly T[],random=Math.random){
+  const copy=rows.slice();
+  for(let i=copy.length-1;i>0;i--){
+    const j=Math.floor(random()*(i+1));
+    [copy[i],copy[j]]=[copy[j],copy[i]];
+  }
+  return copy;
+}
+// Resolve model indices before shuffling. Keep the original candidate array
+// stable for the shared cache and any later AI request.
+export function posterDeck(films:Film[],picks:PickReason[]=[],random=Math.random){
+  const rows=orderedFilms(films,picks);
+  const picked=shuffled(rows.filter(r=>r.reason!==undefined),random);
+  const rest=shuffled(rows.filter(r=>r.reason===undefined),random);
+  // Leave one discovery slot per two AI picks, including on smaller screens.
+  const deck:typeof rows=[];
+  for(let i=0;i<picked.length;i+=2){
+    deck.push(...picked.slice(i,i+2));
+    if(rest.length)deck.push(rest.pop()!);
+  }
+  deck.push(...rest);
+  return {deck,offset:0};
+}
+export function nextBatch<T>({deck,offset}:{deck:T[];offset:number},slots:number,random=Math.random){
+  const end=offset+slots;
+  if(end+slots<=deck.length)return {deck,offset:end};
+  // Finish the current round before reusing earlier posters. Only reuse
+  // visible posters if there are fewer than two full batches.
+  const tail=deck.slice(end),older=shuffled(deck.slice(0,offset),random);
+  const recent=shuffled(deck.slice(offset,end),random);
+  const fill=slots-tail.length;
+  if(older.length<fill)return {deck:[...tail,...older,...recent],offset:0};
+  return {deck:[...tail,...older.slice(0,fill),...shuffled([...older.slice(fill),...recent],random)],offset:0};
+}

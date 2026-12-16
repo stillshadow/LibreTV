@@ -5,7 +5,7 @@ import {prioritized} from './screen-audit';
 import {mediaURL,upstream,textBody} from './screen-network';
 import {builtins,parseFilms,validID} from './screen-search';
 import {isAdultContent} from './cms-parser';
-import {filmGenres,movieType,selectFilms,type Genre} from './screen-taste';
+import {filmGenres,movieType,selectFilms,shuffled,type Genre} from './screen-taste';
 import type {Film} from './screen';
 
 // The shared index contains only bounded, encrypted catalogue metadata. It
@@ -125,7 +125,7 @@ async function homeFeed(source:Source,session:string,signal:AbortSignal,offset:n
     for(const item of interleave([first,...extra]))if(!unique.has(item.vod_id))unique.set(item.vod_id,item);
     return [...unique.values()].slice(0,24);
   },20*60000,15000);
-  return rotate(cardsForSession(rows,source,session),day+offset*7);
+  return shuffled(cardsForSession(rows,source,session));
 }
 async function fromProvider(source:Source,session:string,signal:AbortSignal,genres:Genre[],offset:number){
   const list=await cached(source.id+':classes',async()=>categories(await feed(source,signal,{ac:'list',pg:'1'})),86400000).catch(()=>[]);
@@ -174,11 +174,11 @@ export async function discover(session:string,genres:Genre[],requestSignal:Abort
     for(let start=0;start<providers.length&&!signal.aborted;start+=3){
       const batchSignal=providers.length>3?AbortSignal.any([signal,AbortSignal.timeout(2200)]):signal;
       const groups=await Promise.all(providers.slice(start,start+3).map((s,i)=>homeFeed(s,session,batchSignal,start+i).catch(()=>[] as Film[])));
-      const films=selectFilms(interleave(groups),[]);
+      const films=selectFilms(interleave(shuffled(groups)),[]);
       if(films.length)return selectFilms([...films,...direct],[]);
     }
-    const films=selectFilms(direct,[]);
-    return films.length?films:selectFilms(collections(),[]);
+    const films=selectFilms(shuffled(direct),[]);
+    return films.length?films:selectFilms(shuffled(collections()),[]);
   }
   const results=await Promise.all(providers.slice(0,3).map((source,i)=>fromProvider(source,session,signal,genres,i).catch(()=>[])));
   return selectFilms(interleave([...results,collections()]),genres);

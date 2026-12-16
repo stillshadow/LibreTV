@@ -52,7 +52,7 @@ export function publicCinemaIssue(error:unknown){
     switch(error.code){
       case 'timeout':return 'timeout';
       case 'rate':case 'busy':return 'busy';
-      case 'network':case 'service':return 'network';
+      case 'network':case 'service':return error.code;
       case 'limit':return 'limit';
     }
   }
@@ -96,7 +96,9 @@ export async function assist<T>(job:{
   const report=(result:ResultCode)=>cinema?
     recordRequest(db,config.revision,started,result,status).catch(()=>{}):Promise.resolve();
   try{
-    const response=await fetch('https://api.deepseek.com/chat/completions',{method:'POST',cache:'no-store',redirect:'error',
+    // This Worker's compatibility date predates redirect: 'error'. Never
+    // forward credentials to a redirect target. Reject all non-2xx below.
+    const response=await fetch('https://api.deepseek.com/chat/completions',{method:'POST',cache:'no-store',redirect:'manual',
       signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+job.key},
       body:JSON.stringify({model:'deepseek-flash',thinking:{type:'disabled'},max_tokens:cinema?1280:kind==='directory'?420:260,
         response_format:{type:'json_object'},messages:[
