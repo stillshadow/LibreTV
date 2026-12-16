@@ -1,4 +1,5 @@
 'use client';
+import type {Discovery,Genre,PickReason} from './screen-taste';
 import {recheckSession} from '@/components/auth';
 import {cleanTitle,type Film,type Line,type Option,type Sample,type Entry,type View} from './screen';
 
@@ -14,6 +15,22 @@ export async function screen<T>(input:Record<string,unknown>,signal?:AbortSignal
     throw Object.assign(Error(data.error||'网络请求未完成'),{status:response.status,entry:data.entry,issue:data.issue});
   }
   return data;
+}
+// The UI receives one final list. Never publish intermediate candidates or
+// treat a superseded selection as a reason to display fallback posters.
+export async function discoverFilms(viewer:string,genres:Genre[],useAI:boolean,signal:AbortSignal,cached?:Discovery)
+  :Promise<{result:Discovery;failure?:unknown}>{
+  const result=cached||await screen<Discovery>({action:'discover',viewer,genres},signal);
+  signal.throwIfAborted();
+  if(!useAI||!genres.length||!result.ticket||result.picks?.length)return {result};
+  try{
+    const {picks}=await screen<{picks:PickReason[]}>({action:'curate',viewer,ticket:result.ticket},signal);
+    signal.throwIfAborted();
+    return {result:{...result,picks,ticket:undefined}};
+  }catch(failure){
+    signal.throwIfAborted();
+    return {result,failure};
+  }
 }
 export const loadView=()=>screen<View>({action:'view'});
 export async function parallel<T>(items:T[],count:number,signal:AbortSignal,process:(v:T)=>Promise<void>){

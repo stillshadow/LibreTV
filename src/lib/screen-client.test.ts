@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-import {cacheSample,Diary,films,invalidateSamples,lines,sample} from './screen-client';
+import {cacheSample,Diary,discoverFilms,films,invalidateSamples,lines,sample} from './screen-client';
 import {filmKey,type Entry,type Film} from './screen';
 vi.mock('@/components/auth',()=>({recheckSession:vi.fn()}));
 const viewer='viewer-a',key='query:电影';
@@ -66,6 +66,42 @@ describe('member write queue',()=>{
     expect(send).toHaveBeenCalledTimes(2);expect(store.size).toBe(0);
   });
 });
+describe('single-stage poster selection',()=>{
+  const films:Film[]=[{title:'星河',year:'',type:'科幻',source:'s',id:'1',key:filmKey('星河','','科幻')}];
+  const candidates={films,ticket:'selection'};
+  const picks=[{id:0,reason:'太空探险'}];
+  it('waits for ranking before publishing the only result',async()=>{
+    let release!:(r:Response)=>void;
+    const publish=vi.fn();
+    send.mockResolvedValueOnce(reply(candidates)).mockImplementationOnce(()=>new Promise<Response>(resolve=>{release=resolve}));
+    const done=discoverFilms(viewer,['科幻'],true,new AbortController().signal).then(publish);
+    await vi.waitFor(()=>expect(send).toHaveBeenCalledTimes(2));
+    expect(request(1)).toEqual({action:'curate',viewer,ticket:'selection'});
+    expect(publish).not.toHaveBeenCalled();
+    release(reply({picks}));
+    await done;
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledWith({result:{films,picks,ticket:undefined}});
+  });
+  it('returns this selection once on timeout and skips ranking for restored or completed lists',async()=>{
+    const signal=new AbortController().signal;
+    const timeout=new DOMException('timeout','TimeoutError');
+    send.mockRejectedValueOnce(timeout);
+    expect(await discoverFilms(viewer,['科幻'],true,signal,candidates)).toEqual({result:candidates,failure:timeout});
+    expect(await discoverFilms(viewer,['科幻'],false,signal,candidates)).toEqual({result:candidates});
+    const complete={films,picks};
+    expect(await discoverFilms(viewer,['科幻'],true,signal,complete)).toEqual({result:complete});
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+  it('discards late AI success and failure when the user changes genres',async()=>{
+    for(const status of [200,422]){
+      const ctrl=new AbortController();
+      send.mockImplementationOnce(()=>{ctrl.abort();return Promise.resolve(reply({picks},status))});
+      await expect(discoverFilms(viewer,['科幻'],true,ctrl.signal,candidates)).rejects.toMatchObject({name:'AbortError'});
+    }
+  });
+});
+
 describe('CMS detail lookups',()=>{
   const film:Film={title:'山谷',year:'',type:'',source:'source',id:'one',key:filmKey('山谷','','')};
   const items=[{key:'a',source:'x',name:'线路',episodes:[{key:'main',name:'正片',ticket:'link'}]}];

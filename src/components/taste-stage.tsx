@@ -2,16 +2,16 @@
 import {useEffect,useRef,useState,type CSSProperties} from 'react';
 import {PictureCredits} from './film-credit';
 import {Icon} from './icon';
-import {screen,type Write} from '@/lib/screen-client';
-import {genres,nextBatch,orderedFilms,posterDeck,savedTastes,selectFilms,tasteLimit,type Discovery,type Genre,type PickReason} from '@/lib/screen-taste';
+import {discoverFilms,type Write} from '@/lib/screen-client';
+import {genres,nextBatch,posterDeck,savedTastes,tasteLimit,type Discovery,type Genre} from '@/lib/screen-taste';
 import type {CatalogItem,Entry,Film} from '@/lib/screen';
 
 type Props={
   visible:boolean;viewer:string;ai:boolean;preferences:Entry['value']|undefined;items:Map<string,Entry>;
   sources:CatalogItem[];write:Write;watch:(film:Film)=>void;favorite:(film:Film)=>void;openSearch:()=>void;
 };
-type Phase='loading'|'ready'|'thinking'|'fallback'|'error';
-type Snapshot=Discovery&ReturnType<typeof posterDeck>&{key:string;expires:number};
+type Snapshot=Discovery&ReturnType<typeof posterDeck>&{expires:number};
+type Stage={key:string;phase:'error'}|{key:string;phase:'ready';snapshot:Snapshot;failure?:string};
 const iconPaths:Record<Genre,string>={
   科幻:'M13 6a6 6 0 1 0 5 6 6 6 0 0 0-5-6ZM6 11C-3 18 2 22 14 15S25 3 17 7M5 3v4M3 5h4',
   悬疑:'M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0ZM14.5 14.5 21 21M8.4 8a2 2 0 1 1 3.1 2.3l-1 1M10.5 13h.01',
@@ -52,9 +52,8 @@ function StageImage({film}:{film:Film}){
 export function TasteStage({visible,viewer,ai,preferences,items,sources,write,watch,favorite,openSearch}:Props){
   const likes=savedTastes(preferences),filter=likes.join(',');
   const identity=JSON.stringify([viewer,sources.map(s=>s.id),ai,filter]);
-  const [failure,setFailure]=useState('');
-  const [phase,setPhase]=useState<Phase>('loading'),[paused,pause]=useState(false);
-  const [snapshot,setSnapshot]=useState<Snapshot>(),[hovered,choose]=useState('');
+  const [stage,setStage]=useState<Stage>(),[paused,pause]=useState(false);
+  const [hovered,choose]=useState('');
   const [slots,setSlots]=useState(12),[retry,request]=useState(0);
   const userAction=useRef(''),cache=useRef(new Map<string,Snapshot>()),touch=useRef(false);
   const wall=useRef<HTMLDivElement>(null),intent=useRef<ReturnType<typeof setTimeout>|null>(null);
@@ -68,7 +67,7 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
     // silently switch the film that those controls apply to.
     intent.current=setTimeout(()=>{choose(key);intent.current=null},105);
   }
-  useEffect(()=>cancelHover,[identity,visible,snapshot]);
+  useEffect(()=>cancelHover,[identity,visible,stage]);
   useEffect(()=>{
     const resize=()=>setSlots(window.innerWidth<=620?6:window.innerWidth<=960?8:12);
     resize();window.addEventListener('resize',resize);
@@ -81,70 +80,61 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
     const explicit=filter!==''&&userAction.current===filter;
     const previous=cache.current.get(identity);
     const reused=previous&&previous.expires>Date.now()?previous:undefined;
-    if(reused){
-      setSnapshot(reused);setPhase('ready');
-    }else setPhase('loading');
-    const save=(data:Discovery)=>{
-      const next={...data,...posterDeck(data.films,data.picks),key:identity,expires:Date.now()+240000};
-      if(cache.current.size>=8)cache.current.delete(cache.current.keys().next().value!);
-      cache.current.set(identity,next);setSnapshot(next);
-    };
     const load=async()=>{
+      userAction.current='';
       try{
-        const result=reused||await screen<Discovery>({action:'discover',viewer,genres:selected},signal);
+        const outcome=await discoverFilms(viewer,selected,explicit&&ai,signal,reused);
         if(signal.aborted)return;
-        if(!reused)save(result);
-        userAction.current='';
-        if(!explicit||!ai||!result.ticket||result.picks?.length){setPhase('ready');return}
-        setPhase('thinking');
-        try{
-          const {picks}=await screen<{picks:PickReason[]}>({action:'curate',viewer,ticket:result.ticket},signal);
-          if(!signal.aborted){save({...result,picks,ticket:undefined});setPhase('ready')}
-        }catch(error){
-          if(!signal.aborted){setFailure(fallbackNote(error));setPhase('fallback')}
-        }
-      }catch{if(!signal.aborted)setPhase('error')}
+        const {result}=outcome;
+        const snapshot=reused&&result===reused?reused:{
+          ...result,...posterDeck(result.films,result.picks),expires:Date.now()+240000
+        };
+        if(!cache.current.has(identity)&&cache.current.size>=8)cache.current.delete(cache.current.keys().next().value!);
+        cache.current.set(identity,snapshot);
+        setStage({key:identity,phase:'ready',snapshot,failure:'failure' in outcome?fallbackNote(outcome.failure):undefined});
+      }catch{if(!signal.aborted)setStage({key:identity,phase:'error'})}
     };
-    // Coalesce quick taps so an intermediate combination doesn't trigger
-    // multiple paid requests. Already loaded covers can respond immediately.
-    const timer=setTimeout(()=>void load(),explicit?540:0);
+    // Debounce only combinations that could start a new paid request.
+    const wait=explicit&&ai&&(!reused||reused.ticket&&!reused.picks?.length);
+    const timer=setTimeout(()=>void load(),wait?540:0);
     return ()=>{clearTimeout(timer);ctrl.abort()};
   },[identity,filter,visible,viewer,ai,retry]);
-  const current=snapshot?.key===identity?snapshot:undefined;
-  const matches=current?.films||selectFilms(snapshot?.films.filter(f=>sources.some(s=>s.id===f.source))||[],likes);
-  const all=current?.deck||orderedFilms(matches);
+  const active=stage?.key===identity?stage:undefined;
+  const ready=active?.phase==='ready'?active:undefined;
+  const current=ready?.snapshot;
+  const all=current?.deck||[];
   const offset=Math.min(current?.offset||0,Math.max(0,all.length-slots));
   const batch=all.slice(offset,offset+slots);
   const entry=batch.find(row=>row.film.key===hovered)||batch[0];
   const film=entry?.film;
   const liked=!!film&&items.has('fav:'+film.key);
   const playing=!!film&&items.has('play:'+film.key);
-  const loading=phase==='loading'||!current&&phase!=='error';
-  const note=phase==='error'?'片库连接中断':loading?'正在匹配片库…':phase==='thinking'?'DeepSeek 正在选片…':
+  const loading=!active,failed=active?.phase==='error',failure=ready?.failure;
+  const note=failed?'片库连接中断':loading?'正在选片…':
     current?.picks?.length?'DeepSeek 精选 · 随机搭配':current?.limited?'今日 AI 次数已用完 · 按类型匹配':
-    phase==='fallback'?failure+' · 按类型匹配':likes.length?'按类型匹配':'从下方选择喜欢的类型';
+    failure?failure+' · 按类型匹配':likes.length?'按类型匹配':'从下方选择喜欢的类型';
   function change(list:Genre[]){
     const value=genres.filter(g=>list.includes(g)).join(',');
-    userAction.current=value;choose('');
+    userAction.current=value;choose('');setStage(undefined);
     write('tastes',value||null);
   }
   function again(){
-    cache.current.delete(identity);userAction.current=filter;request(n=>n+1);
+    cache.current.delete(identity);userAction.current=filter;setStage(undefined);choose('');request(n=>n+1);
   }
   function shuffle(){
-    if(!current||all.length<=slots)return;
+    if(!ready||!current||all.length<=slots)return;
     const next={...current,...nextBatch({deck:all,offset},slots)};
     cache.current.set(identity,next);
-    setSnapshot(next);choose('');
+    setStage({...ready,snapshot:next});choose('');
   }
   return <div hidden={!visible}><section className="taste" aria-labelledby="tasteTitle" data-still={paused}>
     <div className="tasteHead">
       <div><h1 id="tasteTitle">{likes.length?likes.join(' · '):'今晚想看什么？'}</h1>
-        <p role="status" className="tasteState" data-busy={loading||phase==='thinking'}>
+        <p role="status" className="tasteState" data-busy={loading}>
           <span aria-hidden="true"/>{note}
-          {phase==='error'?<button onClick={again}>重试</button>:
+          {failed?<button onClick={again}>重试</button>:
             !loading&&!all.length&&sources.length>0?<button onClick={again}>重新加载</button>:
-            !loading&&phase!=='thinking'&&!(phase==='fallback'&&failure==='今日 AI 次数已用完')&&ai&&current?.ticket&&<button onClick={again}>{phase==='fallback'?'重试 AI 选片':'AI 选片'}</button>}
+            failure!=='今日 AI 次数已用完'&&ai&&current?.ticket&&<button onClick={again}>{failure?'重试 AI 选片':'AI 选片'}</button>}
         </p>
       </div>
       <div className="tasteTools">
@@ -158,7 +148,7 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
       </div>
     </div>
     <div className="posterViewport">
-    <div className="posterField" ref={wall} data-count={batch.length} aria-label="推荐电影">
+    <div className="posterField" ref={wall} data-count={batch.length} aria-label="推荐电影" aria-busy={loading}>
       {batch.map(({film:f},i)=><div className="floater" key={f.key} style={{'--order':i} as CSSProperties}>
         <button className="floatCard" data-wide={f.poster?.startsWith('/stills/')&&!f.poster.includes('poster.')} data-picked={f.key===film?.key}
           aria-label={f.title+'，'+[f.year,f.type].filter(Boolean).join('，')} aria-describedby="tasteDetail"
@@ -181,7 +171,7 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
       </div>)}
       {!batch.length&&(loading?Array.from({length:slots},(_,i)=><div className="floatGhost" aria-hidden="true" key={i}/>):
         <div className="tasteEmpty">
-          <strong>{phase==='error'?'暂时无法连接片库':likes.length?'这组偏好暂时没有匹配影片':sources.length?'片源暂未返回电影':'还没有启用片源'}</strong>
+          <strong>{failed?'暂时无法连接片库':likes.length?'这组偏好暂时没有匹配影片':sources.length?'片源暂未返回电影':'还没有启用片源'}</strong>
           <p>{sources.length?(likes.length?'换个类型试试，也可以直接搜索片名。':'可以选择下方类型，或直接搜索片名。'):'请联系站长启用片源。'}</p>
           {!!sources.length&&<button onClick={openSearch}>搜索影片</button>}
         </div>)}
