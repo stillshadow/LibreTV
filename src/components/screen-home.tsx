@@ -1,5 +1,6 @@
 'use client';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {flushSync} from 'react-dom';
 import {badge,issues,defaults,distribute,formatTime,groupFilms,tier,saved,type View,type Entry,type Group,type Film,type Setting,
   type Progress,type SavedFilm,type Sample,type Member} from '@/lib/screen';
 import {Diary,films,invalidateSamples,loadView,parallel,screen,type Write} from '@/lib/screen-client';
@@ -107,11 +108,11 @@ export function ScreenHome(){
   </main>;
 }
 
-type Page='home'|'browse'|'play'|'fav';
-const pages=[['home','为你推荐'],['browse','找片'],['play','观看记录'],['fav','收藏']] as const;
+const pages=[['home','为你推荐'],['play','观看记录'],['fav','收藏']] as const;
+type Page=typeof pages[number][0];
 function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;status:string}){
   const {member,sources}=view;
-  const [profile,setProfile]=useState(false),[page,setPage]=useState<Page>('home');
+  const [profile,setProfile]=useState(false),[tab,setTab]=useState<Page>('home');
   const [selection,select]=useState<{group:Group;fromLibrary:boolean}>(),[input,setInput]=useState('');
   const [query,setQuery]=useState(''),[reload,setReload]=useState(0);
   const [found,setFound]=useState<Film[]>([]),[count,setCount]=useState(0),[errors,setErrors]=useState(0);
@@ -120,7 +121,7 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
   const inspector=useRef<Inspector|null>(null),force=useRef(false);
   const [samples,setSamples]=useState<Record<string,Sample>>({});
   const [searching,focus]=useState(false);
-  const form=useRef<HTMLFormElement>(null),scroll=useRef(0);
+  const searchInput=useRef<HTMLInputElement>(null),scroll=useRef(0);
   const {toast}=useToast();
   const items=useMemo(()=>new Map(rows.map(r=>[r.key,r])),[rows]);
   const history=rows.filter(e=>e.key.startsWith('play:')),favorites=rows.filter(e=>e.key.startsWith('fav:'));
@@ -134,19 +135,25 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
     }
     return 0;
   }),[groups,query,samples,quality]);
-  const loading=page==='browse'&&count<sources.length;
+  const page=query?'results':tab;
+  const loading=!!query&&count<sources.length;
   const action=resultAction(groups.length,results.length,limit,quality>0,loading,checking);
-  const browsing=page==='browse';
   const key=member.id;
+  function openSearch(){
+    // Reveal the compact input within the tap so mobile keyboards can open.
+    flushSync(()=>focus(true));
+    searchInput.current?.focus();
+  }
   function search(q:string,fresh=false){
+    q=q.trim();
+    if(!q){openSearch();return}
     force.current=fresh;
-    q=q.trim();setFound([]);setSamples({});setInput(q);setQuery(q);setQuality(0);setPage('browse');setLimit(24);setCount(0);setErrors(0);setReload(n=>n+1);
-    focus(false);window.scrollTo(0,0);if(q)write('query:'+q,q);
+    setFound([]);setSamples({});setInput(q);setQuery(q);setQuality(0);setLimit(24);setCount(0);setErrors(0);setReload(n=>n+1);
+    searchInput.current?.blur();focus(false);window.scrollTo(0,0);write('query:'+q,q);
   }
   function navigate(next:Page){
-    if(next==='browse'&&!browsing){search('');return}
-    setPage(next);focus(false);window.scrollTo(0,0);
-    if(next!=='browse'){setInput('');setQuery('');setQuality(0)}
+    setTab(next);focus(false);window.scrollTo(0,0);
+    setInput('');setQuery('');setQuality(0);
   }
   const leave=useCallback(()=>{
     select(undefined);
@@ -158,7 +165,7 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
     return()=>window.removeEventListener('popstate',leave);
   },[leave]);
   function watch(film:SavedFilm,fromLibrary=false){
-    const current=browsing?groups.find(g=>g.key===film.key):undefined;
+    const current=query?groups.find(g=>g.key===film.key):undefined;
     scroll.current=window.scrollY;
     window.history.pushState({...window.history.state,screen:true},'',location.pathname+'#watch');
     window.scrollTo(0,0);
@@ -174,7 +181,7 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
     toast('已移除','info',{action:{label:'撤销',onClick:()=>write(r.key,r.value)}});
   }
   useEffect(()=>{
-    if(!browsing)return;
+    if(!query)return;
     const ctrl=new AbortController(),signal=ctrl.signal;
     const fresh=force.current;
     setFound([]);setSamples({});setCount(0);setErrors(0);setLimit(24);
@@ -186,17 +193,17 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
       finally{if(!signal.aborted)setCount(n=>n+1)}
     });
     return ()=>ctrl.abort();
-  },[key,sources,query,reload,browsing]);
+  },[key,sources,query,reload]);
   useEffect(()=>{
     setChecking(false);
-    if(!browsing||selection)return;
+    if(!query||selection)return;
     const batch=new Inspector(key,force.current,(id,info)=>setSamples(old=>({...old,[id]:info})),setChecking);
     inspector.current=batch;
     return ()=>{batch.close();inspector.current=null};
-  },[query,reload,key,sources,browsing,selection]);
+  },[query,reload,key,sources,selection]);
   useEffect(()=>{
     inspector.current?.plan(groups.slice(0,limit),quality>0);
-  },[groups,limit,key,quality,selection,browsing]);
+  },[groups,limit,key,quality,selection,query]);
   function shelf(data:Entry[]){
     return <div className="memoryGrid">{data.map(row=>{
       const movie=row.value as Progress;
@@ -221,38 +228,38 @@ function Library({view,rows,write,status}:{view:View;rows:Entry[];write:Write;st
       progress={items.get('play:'+selection.group.key)?.value as Progress|undefined} setting={setting} close={close}
       write={write} favorite={items.has('fav:'+selection.group.key)} toggle={()=>toggle(selection.group)}/>}
     <div hidden={!!selection}>
-    <header className="cinemaTop" data-browse={browsing}>
+    <header className="cinemaTop" data-search={searching||!!query}>
       <button className="brand" onClick={()=>navigate('home')}><span><Play/></span>池边影的影视小站</button>
       <nav aria-label="影片导航">{pages.map(([k,name])=><button key={k} aria-current={page===k?'page':undefined}
         onClick={()=>navigate(k)}>{name}</button>)}</nav>
-      <form className="find" ref={form} onSubmit={e=>{e.preventDefault();search(input)}} onBlur={e=>{if(!form.current?.contains(e.relatedTarget))focus(false)}}>
+      <form className="find" role="search" onSubmit={e=>{e.preventDefault();search(input)}}
+        onMouseDown={e=>{if((e.target as Element).closest('button'))e.preventDefault()}}
+        onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))focus(false)}}>
         <Icon name="search"/>
-        <input value={input} type="search" maxLength={80} placeholder="搜索电影、剧集、动画" aria-label="搜索影片"
-          onFocus={()=>focus(true)} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')focus(false)}}/>
+        <input ref={searchInput} value={input} type="search" enterKeyHint="search" maxLength={80} placeholder="搜索电影、剧集、动画" aria-label="搜索影片"
+          onFocus={()=>focus(true)} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')e.currentTarget.blur()}}/>
         <button type="submit">搜索</button>
         {searching&&queries.length>0&&<div className="recents"><strong>最近搜索</strong>
           {queries.map(r=><div key={r.key}><button type="button" onClick={()=>search(String(r.value))}>{String(r.value)}</button>
             <button aria-label="移除这条搜索" type="button" onClick={()=>remove(r)}><Icon name="close" className="w-4 h-4"/></button></div>)}</div>}
       </form>
-      {!browsing&&<button className="quickSearch" aria-label="搜索影片" onClick={()=>{
-        navigate('browse');requestAnimationFrame(()=>form.current?.querySelector('input')?.focus());
-      }}><Icon name="search"/></button>}
+      {!searching&&!query&&<button className="quickSearch" aria-label="搜索影片" onClick={openSearch}><Icon name="search"/></button>}
       <button className="who" title={member.name+' · '+status} onClick={()=>setProfile(true)}>
         <span className="avatar">{member.name[0]}</span><span>{member.name}<small>{member.guest?'成员与同步':status}</small></span>
       </button>
     </header>
     <TasteStage visible={visibleHome} viewer={key} preferences={items.get('tastes')?.value}
       ai={!!view.ai} sources={sources} items={items} write={write} watch={f=>watch(f,true)} favorite={toggle}
-      browse={()=>navigate('browse')}/>
+      openSearch={openSearch}/>
     <div className="cinemaBody">
       {page==='home'?<>
         {history.length>0&&<><div className="bar"><h2>继续观看</h2><button onClick={()=>navigate('play')}>全部记录</button></div>{shelf(history.slice(0,4))}</>}
-      </>:page!=='browse'?<>
+      </>:page!=='results'?<>
         <div className="bar"><h1>{page==='play'?'观看记录':'我的收藏'}</h1><small>{libraryRows.length} 部</small></div>
-        {libraryRows.length?shelf(libraryRows):<div className="waitState"><p>{page==='play'?'播放影片后，可以在这里继续观看。':'喜欢的影片可以收藏在这里。'}</p><button onClick={()=>navigate('home')}>去找影片</button></div>}
+        {libraryRows.length?shelf(libraryRows):<div className="waitState"><p>{page==='play'?'播放影片后，可以在这里继续观看。':'喜欢的影片可以收藏在这里。'}</p><button onClick={openSearch}>搜索影片</button></div>}
       </>:<>
         <div className="bar resultBar">
-          <div><h2>{query?'“'+query+'” 的搜索结果':'浏览片库'}</h2>
+          <div><h2>“{query}” 的搜索结果</h2>
             <small role="status">{groups.length} 部 · {loading?'正在搜索 '+count+'/'+sources.length+' 个来源':sources.length+' 个来源'}
               {measureCount?' · '+measureCount+' 部已实测':''}
               {checking?' · 检测中 '+inspected+'/'+Math.min(groups.length,limit):''}{errors?' · '+errors+' 个来源暂不可用':''}</small></div>

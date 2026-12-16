@@ -156,7 +156,7 @@
   .brand>span,.avatar{width:30px;height:30px}
   .cinemaTop{gap:8px}
   .cinemaTop nav{order:2;width:100%;justify-content:space-between;margin:auto;gap:2px}
-  .cinemaTop[data-browse=false] .find{display:none}
+  .cinemaTop[data-search=false] .find{display:none}
   .cinema .quickSearch{display:inline-flex;margin-left:auto;padding-inline:8px}
   .cinema .quickSearch+.who{margin-left:0}
   .cinemaTop{padding-block:10px}

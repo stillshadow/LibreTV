@@ -22,6 +22,7 @@ export async function parallel<T>(items:T[],count:number,signal:AbortSignal,proc
   }));
 }
 export async function films(viewer:string,source:string,query:string,signal:AbortSignal,id?:string,fresh=false){
+  if(!id&&!query.trim())return [];
   const result=await screen<{films:Film[]}>({action:'films',viewer,source,query,id,fresh},signal);
   return result.films;
 }

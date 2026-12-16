@@ -191,7 +191,7 @@
   .dockLabel{margin-bottom:5px}
 }
 @media(min-width:671px) and (max-width:970px) and (max-height:660px){
-  .cinemaTop[data-browse=false] .find{display:none}
+  .cinemaTop[data-search=false] .find{display:none}
   .cinemaTop .quickSearch{display:inline-flex;margin-left:auto}
   .cinemaTop .quickSearch+.who{margin-left:0}
   .taste{--header:68px;--min-frame:78px}

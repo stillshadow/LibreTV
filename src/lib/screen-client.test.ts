@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-import {cacheSample,Diary,invalidateSamples,lines,sample} from './screen-client';
+import {cacheSample,Diary,films,invalidateSamples,lines,sample} from './screen-client';
 import {filmKey,type Entry,type Film} from './screen';
 vi.mock('@/components/auth',()=>({recheckSession:vi.fn()}));
 const viewer='viewer-a',key='query:电影';
@@ -70,6 +70,17 @@ describe('CMS detail lookups',()=>{
   const film:Film={title:'山谷',year:'',type:'',source:'source',id:'one',key:filmKey('山谷','','')};
   const items=[{key:'a',source:'x',name:'线路',episodes:[{key:'main',name:'正片',ticket:'link'}]}];
   const detailed={...film,year:'2020',type:'电影',key:filmKey('山谷','2020','电影'),lines:items};
+  it('skips blank catalogue searches while allowing title searches and playback by id',async()=>{
+    const signal=new AbortController().signal;
+    expect(await films(viewer,film.source,'',signal)).toEqual([]);
+    expect(await films(viewer,film.source,' 　',signal)).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+    send.mockResolvedValueOnce(reply({films:[film]})).mockResolvedValueOnce(reply({films:[detailed]}));
+    expect(await films(viewer,film.source,film.title,signal)).toEqual([film]);
+    expect(await lines(viewer,{...film},signal)).toEqual(items);
+    expect(request(0)).toMatchObject({action:'films',query:film.title});
+    expect(request(1)).toMatchObject({action:'films',query:'',id:film.id});
+  });
   it('refreshes a stale line on demand and retains the samples of other members',async()=>{
     const o={line:items[0],episode:items[0].episodes[0]};
     const signal=new AbortController().signal;

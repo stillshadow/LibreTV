@@ -8,7 +8,7 @@ import type {CatalogItem,Entry,Film} from '@/lib/screen';
 
 type Props={
   visible:boolean;viewer:string;ai:boolean;preferences:Entry['value']|undefined;items:Map<string,Entry>;
-  sources:CatalogItem[];write:Write;watch:(film:Film)=>void;favorite:(film:Film)=>void;browse:()=>void;
+  sources:CatalogItem[];write:Write;watch:(film:Film)=>void;favorite:(film:Film)=>void;openSearch:()=>void;
 };
 type Phase='loading'|'ready'|'thinking'|'fallback'|'error';
 type Snapshot=Discovery&{key:string;expires:number};
@@ -39,7 +39,7 @@ function StageImage({film}:{film:Film}){
     <img src={film.poster} alt="" decoding="async" onError={()=>setFailed(true)}/>
   );
 }
-export function TasteStage({visible,viewer,ai,preferences,items,sources,write,watch,favorite,browse}:Props){
+export function TasteStage({visible,viewer,ai,preferences,items,sources,write,watch,favorite,openSearch}:Props){
   const likes=savedTastes(preferences),filter=likes.join(',');
   const identity=JSON.stringify([viewer,sources.map(s=>s.id),ai,filter]);
   const [phase,setPhase]=useState<Phase>('loading'),[paused,pause]=useState(false);
@@ -166,7 +166,7 @@ export function TasteStage({visible,viewer,ai,preferences,items,sources,write,wa
         <div className="tasteEmpty">
           <strong>{phase==='error'?'暂时无法连接片库':likes.length?'这组偏好暂时没有匹配影片':'暂时没有开放影片'}</strong>
           <p>{sources.length?'换个类型试试，也可以直接搜索片名。':'请联系站长启用片源。'}</p>
-          {!!sources.length&&<button onClick={browse}>去找片</button>}
+          {!!sources.length&&<button onClick={openSearch}>搜索影片</button>}
         </div>)}
     </div>
     </div>
