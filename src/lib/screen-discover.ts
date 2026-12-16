@@ -157,8 +157,8 @@ async function fromProvider(source:Source,session:string,signal:AbortSignal,genr
   }).map(task=>task.catch(()=>[] as Film[])));
   return interleave(sections);
 }
-function interleave(groups:Film[][]){
-  const all:Film[]=[];
+function interleave<T>(groups:T[][]){
+  const all:T[]=[];
   for(let i=0;i<Math.max(0,...groups.map(row=>row.length));i++)
     for(const group of groups)if(group[i])all.push(group[i]);
   return all;
